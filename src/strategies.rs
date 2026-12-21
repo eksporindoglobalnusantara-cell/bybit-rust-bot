@@ -311,6 +311,72 @@ pub fn evaluate_strategy(
                 }
             }
         }
+        StrategyKind::ScalpEmaRsi => {
+            // Scalp: crossover EMA5/13 PADA candle tertutup, searah tren
+            // EMA50, RSI tidak jenuh. Bukan tick/detik: candle berjalan
+            // tetap dibuang evaluate_live, jadi sinyal tidak muncul-hilang.
+            let ema5 = calc_ema(&closes, 5);
+            let ema13 = calc_ema(&closes, 13);
+            let bull = ema5[prev] <= ema13[prev] && ema5[last] > ema13[last];
+            let bear = ema5[prev] >= ema13[prev] && ema5[last] < ema13[last];
+            if bull && price > ema50[last] && (50.0..=72.0).contains(&rsi) {
+                StrategySignal {
+                    action: SignalAction::Buy,
+                    reason: format!("Scalp LONG: EMA5 memotong EMA13 ke atas, di atas EMA50, RSI {:.2}", rsi),
+                    rsi, ema_fast: ema5[last], ema_slow: ema13[last], price, candle_time,
+                }
+            } else if bear && price < ema50[last] && (28.0..=50.0).contains(&rsi) {
+                StrategySignal {
+                    action: SignalAction::Sell,
+                    reason: format!("Scalp SHORT: EMA5 memotong EMA13 ke bawah, di bawah EMA50, RSI {:.2}", rsi),
+                    rsi, ema_fast: ema5[last], ema_slow: ema13[last], price, candle_time,
+                }
+            } else {
+                let arah = if ema5[last] > ema13[last] { "naik" } else { "turun" };
+                StrategySignal {
+                    action: SignalAction::Hold,
+                    reason: format!("Scalp tunggu crossover EMA5/13 searah EMA50 (EMA5 {}, RSI {:.2})", arah, rsi),
+                    rsi, ema_fast: ema5[last], ema_slow: ema13[last], price, candle_time,
+                }
+            }
+        }
+    }
+}
+
+/// Estimasi biaya SATU trade pulang-pergi, supaya scalping tidak terasa
+/// gratis. Fee taker dikenakan di notional (margin x leverage) dua kali;
+/// menyeberangi spread saat masuk+keluar kira-kira satu spread penuh.
+/// Slippage dan funding TIDAK termasuk, jadi ini batas bawah biaya.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TradeCost {
+    pub notional_usdt: f64,
+    pub fee_roundtrip_usdt: f64,
+    pub spread_pct: Option<f64>,
+    pub spread_cost_usdt: f64,
+    pub total_cost_usdt: f64,
+    /// Gerak harga minimum (%) hanya untuk balik modal.
+    pub breakeven_pct: f64,
+    /// Estimasi bersih bila TP kena / bila SL kena (negatif).
+    pub tp_net_est_usdt: f64,
+    pub sl_loss_est_usdt: f64,
+}
+
+pub fn estimate_trade_cost(margin: f64, leverage: u32, taker_fee_pct: f64,
+                           spread_pct: Option<f64>, stop_loss_pct: f64,
+                           take_profit_pct: f64) -> TradeCost {
+    let notional = margin * leverage.max(1) as f64;
+    let fee = notional * taker_fee_pct * 2.0 / 100.0;
+    let spread_cost = spread_pct.map(|s| notional * s / 100.0).unwrap_or(0.0);
+    let total = fee + spread_cost;
+    TradeCost {
+        notional_usdt: notional,
+        fee_roundtrip_usdt: fee,
+        spread_pct,
+        spread_cost_usdt: spread_cost,
+        total_cost_usdt: total,
+        breakeven_pct: taker_fee_pct * 2.0 + spread_pct.unwrap_or(0.0),
+        tp_net_est_usdt: notional * take_profit_pct / 100.0 - total,
+        sl_loss_est_usdt: -(notional * stop_loss_pct / 100.0 + total),
     }
 }
 
@@ -326,8 +392,9 @@ pub fn run_backtest(
     leverage: u32,
     stop_loss_pct: f64,
     take_profit_pct: f64,
+    taker_fee_pct: f64,
 ) -> BacktestResult {
-    let fee_rate = 0.00055; // Bybit 0.055% taker fee
+    let fee_rate = taker_fee_pct / 100.0; // fee taker per sisi, dipotong 2x; spread/slippage TIDAK termasuk
     let eff_leverage = if category == MarketCategory::Linear {
         leverage.max(1) as f64
     } else {
@@ -564,6 +631,30 @@ mod tests {
         let with_spike = evaluate_live(StrategyKind::TrendEma, MarketCategory::Linear, &candles(&closes));
         assert_eq!(with_spike.candle_time, last_closed);
         assert_ne!(with_spike.action, SignalAction::Buy);
+    }
+    #[test]
+    fn scalp_ignores_in_progress_candle() {
+        // Turun stabil lalu candle BERJALAN melonjak: tidak boleh LONG.
+        let mut closes: Vec<f64> = (0..80).map(|i| 200.0 - i as f64 * 0.5).collect();
+        let last_closed = (closes.len() as i64 - 1) * 900_000;
+        closes.push(400.0);
+        let sig = evaluate_live(StrategyKind::ScalpEmaRsi, MarketCategory::Linear, &candles(&closes));
+        assert_eq!(sig.candle_time, last_closed);
+        assert_ne!(sig.action, SignalAction::Buy);
+    }
+    #[test]
+    fn scalp_costs_are_honest() {
+        // Margin $25, 3x = notional $75. Fee 0,055% x2 = $0,0825.
+        // Spread 0,02% = $0,015. Balik modal butuh gerak 0,13%.
+        let c = estimate_trade_cost(25.0, 3, 0.055, Some(0.02), 0.5, 0.8);
+        assert!((c.notional_usdt - 75.0).abs() < 1e-9);
+        assert!((c.fee_roundtrip_usdt - 0.0825).abs() < 1e-9);
+        assert!((c.breakeven_pct - 0.13).abs() < 1e-9);
+        assert!(c.tp_net_est_usdt < 75.0 * 0.008); // TP tidak pernah utuh
+        assert!(c.sl_loss_est_usdt < -(75.0 * 0.005)); // SL lebih dalam dari labelnya
+        // TP 0,1% dengan biaya 0,13% = rugi walau "menang".
+        let bad = estimate_trade_cost(25.0, 3, 0.055, Some(0.02), 0.5, 0.1);
+        assert!(bad.tp_net_est_usdt < 0.0);
     }
     #[test]
     fn grid_is_bounded_and_even() {

@@ -168,15 +168,21 @@ async fn get_status(State(state): State<Arc<AppState>>) -> ApiResult {
         "mode": cfg.mode,
         "category": cfg.category,
         "strategy": cfg.strategy,
-        "strategy_name": cfg.strategy.display_name(),
+        "strategy_name": cfg.active_strategy().display_name(),
+        "tempo": cfg.tempo,
+        "active_interval": cfg.active_interval(),
+        "active_stop_loss_pct": cfg.active_stop_loss_pct(),
+        "active_take_profit_pct": cfg.active_take_profit_pct(),
+        "taker_fee_pct": cfg.taker_fee_pct,
+        "est_roundtrip_fee_pct": cfg.taker_fee_pct * 2.0,
         "has_credentials": cfg.has_active_credentials(),
         "has_telegram": cfg.has_telegram(),
         "local_url": format!("http://{}:{}", state.local_ip, state.port),
         "uptime_secs": (chrono::Utc::now() - state.started_at).num_seconds(),
         "logs": *logs,
         "trades_today": state.trades_today().await,
-        "max_trades_per_day": cfg.max_trades_per_day,
-        "cooldown_minutes": cfg.cooldown_minutes,
+        "max_trades_per_day": cfg.active_max_trades_per_day(),
+        "cooldown_minutes": cfg.active_cooldown_minutes(),
         "live_locked": live_locked(),
     })))
 }
@@ -253,6 +259,15 @@ async fn update_config(
     if let Some(v) = req.max_trades_per_day { cfg.max_trades_per_day = v; }
     if let Some(v) = req.grid_levels { cfg.grid_levels = v; }
     if let Some(v) = req.grid_range_pct { cfg.grid_range_pct = v; }
+    if let Some(v) = req.tempo { cfg.tempo = v; }
+    if let Some(v) = req.scalp_interval { cfg.scalp_interval = v; }
+    if let Some(v) = req.scalp_cooldown_minutes { cfg.scalp_cooldown_minutes = v; }
+    if let Some(v) = req.scalp_stop_loss_pct { cfg.scalp_stop_loss_pct = v; }
+    if let Some(v) = req.scalp_take_profit_pct { cfg.scalp_take_profit_pct = v; }
+    if let Some(v) = req.scalp_max_trades_per_day { cfg.scalp_max_trades_per_day = v; }
+    if let Some(v) = req.scalp_position_size_pct { cfg.scalp_position_size_pct = v; }
+    if let Some(v) = req.taker_fee_pct { cfg.taker_fee_pct = v; }
+    if let Some(v) = req.max_spread_pct { cfg.max_spread_pct = v; }
     cfg.sanitize();
     if let Some(k) = req.demo_api_key {
         if !k.trim().is_empty() {
@@ -307,13 +322,16 @@ async fn update_config(
 
     let view = cfg.to_public_view();
     let mode_label = cfg.mode.label();
-    let strat_name = cfg.strategy.display_name();
+    let strat_name = cfg.active_strategy().display_name();
+    let tempo_label = cfg.tempo.label();
+    let active_tf = cfg.active_interval().to_string();
     drop(cfg);
 
     state
         .push_log(
             "INFO",
-            format!("Config diperbarui: Mode {} | Strategi {}", mode_label, strat_name),
+            format!("Config diperbarui: Mode {} | Tempo {} | {} | TF {}",
+                    mode_label, tempo_label, strat_name, active_tf),
         )
         .await;
 
@@ -332,11 +350,12 @@ async fn start_bot(State(state): State<Arc<AppState>>) -> ApiResult {
         ));
     }
     let mode_label = cfg.mode.label();
-    let strat = cfg.strategy.display_name();
+    let strat = cfg.active_strategy().display_name();
+    let tempo_label = cfg.tempo.label();
     drop(cfg);
 
     state.running.store(true, Ordering::Relaxed);
-    let msg = format!("Bot STARTED [Mode {} | {}]", mode_label, strat);
+    let msg = format!("Bot STARTED [Mode {} | Tempo {} | {}]", mode_label, tempo_label, strat);
     state.push_log("SUCCESS", &msg).await;
     state.notify_telegram(&msg).await;
 
@@ -388,6 +407,13 @@ async fn get_account(State(state): State<Arc<AppState>>) -> ApiResult {
         .get_positions(cfg.category)
         .await
         .unwrap_or_default();
+    let unrealized: f64 = positions.iter().map(|p| p.unrealised_pnl).sum();
+    let midnight = chrono::Utc::now().date_naive().and_hms_opt(0, 0, 0)
+        .unwrap().and_utc().timestamp_millis();
+    // Realized hanya bila API benar-benar memberi; kalau tidak, null —
+    // bukan 0 yang kelihatan seperti "hari ini impas".
+    let realized = client.get_closed_pnl(100).await.ok().map(|v|
+        v.iter().filter(|t| t.updated_time >= midnight).map(|t| t.closed_pnl).sum::<f64>());
 
     Ok(Json(json!({
         "ok": true,
@@ -396,6 +422,16 @@ async fn get_account(State(state): State<Arc<AppState>>) -> ApiResult {
         "category": cfg.category,
         "wallet": wallet,
         "positions": positions,
+        "today": {
+            "realized_pnl": realized,
+            "unrealized_pnl": unrealized,
+            "total_pnl": realized.map(|r| r + unrealized),
+            "note": if realized.is_some() {
+                "Realized hari ini (UTC) dari Bybit + PnL berjalan."
+            } else {
+                "Riwayat PnL tertutup tidak tersedia dari API demo; yang tampil hanya PnL berjalan."
+            },
+        },
     })))
 }
 
@@ -405,6 +441,11 @@ struct MarketRow {
     price: f64,
     change_24h_pct: f64,
     signal: strategies::StrategySignal,
+    bid: Option<f64>,
+    ask: Option<f64>,
+    spread_pct: Option<f64>,
+    /// Fee pulang-pergi + spread: gerak minimum hanya untuk balik modal.
+    est_breakeven_pct: Option<f64>,
 }
 
 async fn get_market(State(state): State<Arc<AppState>>) -> ApiResult {
@@ -413,15 +454,20 @@ async fn get_market(State(state): State<Arc<AppState>>) -> ApiResult {
 
     for sym in &cfg.symbols {
         let ticker = client.get_ticker(cfg.category, sym).await;
-        let candles = client.get_klines(cfg.category, sym, &cfg.interval, 120).await;
+        let candles = client.get_klines(cfg.category, sym, cfg.active_interval(), 120).await;
 
         if let (Ok(t), Ok(c)) = (ticker, candles) {
-            let sig = evaluate_live(cfg.strategy, cfg.category, &c);
+            let sig = evaluate_live(cfg.active_strategy(), cfg.category, &c);
+            let spread = t.spread_pct();
             rows.push(MarketRow {
-                symbol: t.symbol,
+                symbol: t.symbol.clone(),
                 price: t.last_price,
                 change_24h_pct: (t.price_24h_pcnt * 100.0).round() / 100.0,
                 signal: sig,
+                bid: (t.bid1_price > 0.0).then_some(t.bid1_price),
+                ask: (t.ask1_price > 0.0).then_some(t.ask1_price),
+                spread_pct: spread,
+                est_breakeven_pct: spread.map(|s| cfg.taker_fee_pct * 2.0 + s),
             });
         }
     }
@@ -429,8 +475,9 @@ async fn get_market(State(state): State<Arc<AppState>>) -> ApiResult {
     Ok(Json(json!({
         "ok": true,
         "category": cfg.category,
-        "interval": cfg.interval,
-        "strategy": cfg.strategy.display_name(),
+        "interval": cfg.active_interval(),
+        "tempo": cfg.tempo,
+        "strategy": cfg.active_strategy().display_name(),
         "items": rows,
     })))
 }
@@ -472,6 +519,7 @@ async fn post_backtest(
         req.leverage.unwrap_or(cfg.leverage).clamp(1, 3),
         req.stop_loss_pct.unwrap_or(cfg.stop_loss_pct).clamp(0.2, 50.0),
         req.take_profit_pct.unwrap_or(cfg.take_profit_pct).clamp(0.2, 200.0),
+        cfg.taker_fee_pct,
     );
 
     Ok(Json(json!({
@@ -510,8 +558,8 @@ async fn post_manual_order(
             &req.side,
             amount,
             ticker.last_price,
-            cfg.stop_loss_pct,
-            cfg.take_profit_pct,
+            cfg.active_stop_loss_pct(),
+            cfg.active_take_profit_pct(),
             cfg.leverage,
         )
         .await
@@ -562,16 +610,16 @@ async fn get_chart(State(state): State<Arc<AppState>>, Query(q): Query<SymbolQue
     let (client, cfg) = state.build_client().await;
     let symbol = q.symbol.unwrap_or_else(|| cfg.symbols.first().cloned().unwrap_or_else(|| "BTCUSDT".into()))
         .trim().to_uppercase();
-    let candles = client.get_klines(cfg.category, &symbol, &cfg.interval, 120).await
+    let candles = client.get_klines(cfg.category, &symbol, cfg.active_interval(), 120).await
         .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("Gagal ambil candle {}: {}", symbol, e)))?;
     let closes: Vec<f64> = candles.iter().map(|c| c.close).collect();
     let price = closes.last().copied().unwrap_or(0.0);
     Ok(Json(json!({
-        "ok": true, "symbol": symbol, "interval": cfg.interval,
+        "ok": true, "symbol": symbol, "interval": cfg.active_interval(), "tempo": cfg.tempo,
         "candles": candles,
         "ema9": calc_ema(&closes, 9), "ema21": calc_ema(&closes, 21), "ema50": calc_ema(&closes, 50),
         "grid": build_grid_plan(&symbol, price, cfg.max_capital_usdt, cfg.grid_levels, cfg.grid_range_pct),
-        "signal": evaluate_live(cfg.strategy, cfg.category, &candles),
+        "signal": evaluate_live(cfg.active_strategy(), cfg.category, &candles),
     })))
 }
 

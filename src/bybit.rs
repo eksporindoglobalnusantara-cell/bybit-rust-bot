@@ -30,6 +30,21 @@ pub struct TickerInfo {
     pub high_24h: f64,
     pub low_24h: f64,
     pub volume_24h: f64,
+    /// Bid/ask terbaik; 0 = tidak diberikan API (spread tidak diketahui).
+    pub bid1_price: f64,
+    pub ask1_price: f64,
+}
+
+impl TickerInfo {
+    /// Spread dalam % harga tengah, None bila bid/ask tidak tersedia.
+    pub fn spread_pct(&self) -> Option<f64> {
+        if self.bid1_price > 0.0 && self.ask1_price > self.bid1_price {
+            let mid = (self.bid1_price + self.ask1_price) / 2.0;
+            Some((self.ask1_price - self.bid1_price) / mid * 100.0)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -284,6 +299,8 @@ impl BybitClient {
             high_24h: parse_f64(&item["highPrice24h"]),
             low_24h: parse_f64(&item["lowPrice24h"]),
             volume_24h: parse_f64(&item["volume24h"]),
+            bid1_price: parse_f64(&item["bid1Price"]),
+            ask1_price: parse_f64(&item["ask1Price"]),
         })
     }
 

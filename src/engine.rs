@@ -9,7 +9,7 @@ use tokio::sync::RwLock;
 use crate::bybit::BybitClient;
 use crate::config::{BotConfig, MarketCategory, StrategyKind};
 use crate::news::{fetch_news, NewsGate};
-use crate::strategies::{evaluate_live, SignalAction};
+use crate::strategies::{estimate_trade_cost, evaluate_live, SignalAction};
 
 const MAX_LOGS: usize = 120;
 const KILL_SWITCH_FILE: &str = "STOP";
@@ -107,10 +107,24 @@ impl AppState {
         d.1
     }
 
-    async fn mark_trade(&self, symbol: &str, candle: i64, action: &str) {
+    /// Catat aksi (cooldown + anti-ganda) tanpa menghitung trade harian.
+    async fn mark_action(&self, symbol: &str, candle: i64, action: &str) {
         self.last_action.write().await.insert(symbol.to_uppercase(), Utc::now());
         self.acted_candle.write().await
             .insert(symbol.to_uppercase(), (candle, action.to_string()));
+    }
+
+    /// Sinyal candle ini sudah dinilai/dilewati: jangan log berulang
+    /// tiap pindai 10 detik, dan jangan entry telat di candle yang sama.
+    async fn mark_seen(&self, symbol: &str, candle: i64, action: &str) {
+        self.acted_candle.write().await
+            .insert(symbol.to_uppercase(), (candle, action.to_string()));
+    }
+
+    /// Entry baru: aksi + dihitung ke batas trade harian. Penutupan tidak
+    /// dihitung, kalau tidak batas 12 scalp habis oleh 6 pulang-pergi.
+    async fn mark_trade(&self, symbol: &str, candle: i64, action: &str) {
+        self.mark_action(symbol, candle, action).await;
         let today = Utc::now().format("%Y-%m-%d").to_string();
         let mut d = self.day_trades.write().await;
         if d.0 != today { *d = (today, 0); }
@@ -119,7 +133,7 @@ impl AppState {
 
     async fn cooldown_ok(&self, symbol: &str, minutes: u64) -> bool {
         match self.last_action.read().await.get(&symbol.to_uppercase()) {
-            Some(at) => (Utc::now() - *at).num_minutes() >= minutes as i64,
+            Some(at) => (Utc::now() - *at).num_seconds() >= minutes as i64 * 60,
             None => true,
         }
     }
@@ -157,7 +171,9 @@ pub fn spawn_bot_loop(state: Arc<AppState>) {
 
             let poll_secs = {
                 let cfg = state.config.read().await;
-                cfg.poll_interval_secs.max(10)
+                // Scalp memindai tiap 10 detik supaya candle 1m yang baru
+                // tertutup tidak telat; sinyalnya tetap hanya candle tertutup.
+                if cfg.is_scalp() { 10 } else { cfg.poll_interval_secs.max(10) }
             };
 
             if elapsed_secs == 0 || elapsed_secs >= poll_secs {
@@ -194,10 +210,10 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
         if pos.stop_loss.trim().is_empty() || pos.stop_loss == "0"
             || pos.take_profit.trim().is_empty() || pos.take_profit == "0" {
             match client.set_trading_stop(&pos.symbol, &pos.side, pos.avg_price,
-                                          cfg.stop_loss_pct, cfg.take_profit_pct).await {
+                                          cfg.active_stop_loss_pct(), cfg.active_take_profit_pct()).await {
                 Ok(_) => state.push_log("WARN", format!(
                     "{} ketahuan tanpa SL/TP lengkap — sudah dipasangi SL {:.2}% / TP {:.2}%.",
-                    pos.symbol, cfg.stop_loss_pct, cfg.take_profit_pct)).await,
+                    pos.symbol, cfg.active_stop_loss_pct(), cfg.active_take_profit_pct())).await,
                 Err(e) => state.push_log("ERROR", format!(
                     "Gagal memasang SL/TP {}: {}", pos.symbol, e)).await,
             }
@@ -229,24 +245,20 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
     let mut positions_now = open_positions.len();
 
     for symbol in &cfg.symbols {
-        let candles = match client.get_klines(cfg.category, symbol, &cfg.interval, 120).await {
+        let candles = match client.get_klines(cfg.category, symbol, cfg.active_interval(), 120).await {
             Ok(c) => c,
             Err(e) => { state.push_log("ERROR", format!("Gagal ambil candle {}: {}", symbol, e)).await; continue; }
         };
         // Hanya candle TERTUTUP. HOLD = tidak ada entry, titik.
-        let sig = evaluate_live(cfg.strategy, cfg.category, &candles);
+        let sig = evaluate_live(cfg.active_strategy(), cfg.category, &candles);
         if sig.action == SignalAction::Hold { continue; }
         let action_name = if sig.action == SignalAction::Buy { "BUY" } else { "SELL" };
 
         // Satu aksi per candle per simbol, walau loop jalan tiap 30 detik.
         if state.acted_candle.read().await.get(&symbol.to_uppercase())
             == Some(&(sig.candle_time, action_name.to_string())) { continue; }
-        if !state.cooldown_ok(symbol, cfg.cooldown_minutes).await {
-            state.push_log("INFO", format!(
-                "{} {} dilewati: cooldown {} menit belum habis.", symbol, action_name, cfg.cooldown_minutes)).await;
-            continue;
-        }
-
+        // Cooldown hanya menahan ENTRY. Menutup posisi tidak boleh
+        // ditahan cooldown — itu justru mengunci orang di posisi jelek.
         let existing = open_positions.iter().find(|p| p.symbol.eq_ignore_ascii_case(symbol));
 
         // Sinyal berlawanan hanya MENUTUP, tidak pernah langsung membalik posisi.
@@ -260,10 +272,10 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
                 state.push_log("TRADE", &msg).await;
                 match client.close_linear_position(symbol, &pos.side, pos.size).await {
                     Ok(_) => {
-                        state.mark_trade(symbol, sig.candle_time, action_name).await;
+                        state.mark_action(symbol, sig.candle_time, action_name).await;
                         state.push_log("SUCCESS", format!(
                             "Posisi {} ditutup. Cooldown {} menit sebelum entry lagi.",
-                            symbol, cfg.cooldown_minutes)).await;
+                            symbol, cfg.active_cooldown_minutes())).await;
                         state.notify_telegram(&msg).await;
                     }
                     Err(e) => state.push_log("ERROR", format!("Gagal tutup {}: {}", symbol, e)).await,
@@ -273,27 +285,70 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
         }
 
         if positions_now >= cfg.max_open_positions { continue; }
-        if state.trades_today().await >= cfg.max_trades_per_day {
+        if !state.cooldown_ok(symbol, cfg.active_cooldown_minutes()).await {
             state.push_log("INFO", format!(
-                "Batas {} trade/hari tercapai, entry baru berhenti sampai besok.", cfg.max_trades_per_day)).await;
+                "{} {} dilewati: cooldown {} menit belum habis.",
+                symbol, action_name, cfg.active_cooldown_minutes())).await;
+            state.mark_seen(symbol, sig.candle_time, action_name).await;
+            continue;
+        }
+        if state.trades_today().await >= cfg.active_max_trades_per_day() {
+            state.push_log("INFO", format!(
+                "Batas {} trade/hari ({}) tercapai, entry baru berhenti sampai besok.",
+                cfg.active_max_trades_per_day(), cfg.tempo.label())).await;
             return;
         }
-        if cfg.strategy == StrategyKind::SmartValueDca && sig.action == SignalAction::Sell { continue; }
+        if cfg.active_strategy() == StrategyKind::SmartValueDca && sig.action == SignalAction::Sell { continue; }
         if sig.action == SignalAction::Buy && !longs_allowed {
             state.push_log("WARN", format!(
                 "{} LONG diblokir rem berita ({}): {}", symbol, gate.risk_level, gate.gate_note)).await;
+            state.mark_seen(symbol, sig.candle_time, action_name).await;
+            continue;
+        }
+
+        // Biaya dulu, order kemudian. Scalping mati di fee+spread, jadi
+        // keduanya dihitung dari ticker hidup dan ditulis apa adanya.
+        let spread_pct = client.get_ticker(cfg.category, symbol).await
+            .ok().and_then(|t| t.spread_pct());
+        if cfg.is_scalp() && spread_pct.is_none() {
+            state.push_log("WARN", format!(
+                "{} scalp dilewati: spread bid-ask tidak tersedia, biaya tidak bisa diverifikasi.", symbol)).await;
+            state.mark_seen(symbol, sig.candle_time, action_name).await;
+            continue;
+        }
+        if let Some(sp) = spread_pct {
+            if sp > cfg.max_spread_pct {
+                state.push_log("WARN", format!(
+                    "{} dilewati: spread {:.3}% lebih lebar dari batas {:.3}%.",
+                    symbol, sp, cfg.max_spread_pct)).await;
+                state.mark_seen(symbol, sig.candle_time, action_name).await;
+                continue;
+            }
+        }
+        let cost = estimate_trade_cost(size, cfg.leverage, cfg.taker_fee_pct, spread_pct,
+                                       cfg.active_stop_loss_pct(), cfg.active_take_profit_pct());
+        if cfg.active_take_profit_pct() <= cost.breakeven_pct * 1.5 {
+            state.push_log("WARN", format!(
+                "{} dilewati: TP {:.2}% terlalu dekat biaya (balik modal saja butuh {:.3}%: fee {:.3}% pulang-pergi + spread {}). Naikkan TP atau jangan scalp di koin ini.",
+                symbol, cfg.active_take_profit_pct(), cost.breakeven_pct, cfg.taker_fee_pct * 2.0,
+                spread_pct.map(|s| format!("{:.3}%", s)).unwrap_or_else(|| "tidak diketahui".into()))).await;
             continue;
         }
 
         let side = if sig.action == SignalAction::Buy { "Buy" } else { "Sell" };
         let msg = format!(
-            "[{}] {} {} @ ${:.2} | margin ${:.2} ({:.1}% modal x{:.1} berita {}) | SL {:.2}% TP {:.2}% | alasan: {}",
-            cfg.mode.label(), if side == "Buy" { "LONG" } else { "SHORT" }, symbol, sig.price,
-            size, cfg.position_size_pct, size_factor, gate.risk_level,
-            cfg.stop_loss_pct, cfg.take_profit_pct, sig.reason);
+            "[{} {}] {} {} @ ${:.2} | margin ${:.2} ({:.1}% modal x{:.1} berita {}), notional ${:.2} {}x | SL {:.2}% TP {:.2}% | biaya est. ${:.3} (fee ${:.3} + spread {}), balik modal {:.3}%, TP bersih est. ${:.2}, SL est. ${:.2} | alasan: {}",
+            cfg.mode.label(), cfg.tempo.label(),
+            if side == "Buy" { "LONG" } else { "SHORT" }, symbol, sig.price,
+            size, cfg.active_position_size_pct(), size_factor, gate.risk_level,
+            cost.notional_usdt, cfg.leverage,
+            cfg.active_stop_loss_pct(), cfg.active_take_profit_pct(),
+            cost.total_cost_usdt, cost.fee_roundtrip_usdt,
+            spread_pct.map(|s| format!("{:.3}%", s)).unwrap_or_else(|| "tidak diketahui".into()),
+            cost.breakeven_pct, cost.tp_net_est_usdt, cost.sl_loss_est_usdt, sig.reason);
         state.push_log("TRADE", &msg).await;
         match client.place_market_order(cfg.category, symbol, side, size, sig.price,
-                                        cfg.stop_loss_pct, cfg.take_profit_pct, cfg.leverage).await {
+                                        cfg.active_stop_loss_pct(), cfg.active_take_profit_pct(), cfg.leverage).await {
             Ok(res) => {
                 state.mark_trade(symbol, sig.candle_time, action_name).await;
                 positions_now += 1;
