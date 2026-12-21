@@ -33,6 +33,10 @@ pub struct TickerInfo {
     /// Bid/ask terbaik; 0 = tidak diberikan API (spread tidak diketahui).
     pub bid1_price: f64,
     pub ask1_price: f64,
+    /// Turnover 24 jam dalam USDT (nilai transaksi, bukan jumlah koin).
+    pub turnover_24h: f64,
+    pub funding_rate: f64,
+    pub mark_price: f64,
 }
 
 impl TickerInfo {
@@ -45,6 +49,71 @@ impl TickerInfo {
             None
         }
     }
+}
+
+/// Satu baris screener: semua USDT perpetual dari ticker publik Bybit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenerRow {
+    pub symbol: String,
+    pub last_price: f64,
+    pub change_24h_pct: f64,
+    pub high_24h: f64,
+    pub low_24h: f64,
+    /// Rentang high-low 24 jam dalam % harga: proksi volatilitas kasar.
+    pub range_24h_pct: f64,
+    pub volume_24h: f64,
+    pub turnover_24h: f64,
+    pub bid1_price: f64,
+    pub ask1_price: f64,
+    pub spread_pct: Option<f64>,
+    pub funding_rate_pct: f64,
+}
+
+/// Saring daftar ticker mentah jadi baris screener USDT perpetual.
+/// `trading` = simbol berstatus Trading dari instruments-info; None bila
+/// endpoint itu gagal (baris tetap ditampilkan, pemanggil memberi catatan).
+pub fn parse_screener(list: &[Value], trading: Option<&std::collections::HashSet<String>>) -> Vec<ScreenerRow> {
+    let mut rows: Vec<ScreenerRow> = list.iter().filter_map(|item| {
+        let symbol = item["symbol"].as_str()?.to_uppercase();
+        if !symbol.ends_with("USDT") { return None; }
+        if let Some(t) = trading { if !t.contains(&symbol) { return None; } }
+        let last = parse_f64(&item["lastPrice"]);
+        if last <= 0.0 { return None; }
+        let high = parse_f64(&item["highPrice24h"]);
+        let low = parse_f64(&item["lowPrice24h"]);
+        let bid = parse_f64(&item["bid1Price"]);
+        let ask = parse_f64(&item["ask1Price"]);
+        Some(ScreenerRow {
+            symbol,
+            last_price: last,
+            change_24h_pct: parse_f64(&item["price24hPcnt"]) * 100.0,
+            high_24h: high,
+            low_24h: low,
+            range_24h_pct: if high > low { (high - low) / last * 100.0 } else { 0.0 },
+            volume_24h: parse_f64(&item["volume24h"]),
+            turnover_24h: parse_f64(&item["turnover24h"]),
+            bid1_price: bid,
+            ask1_price: ask,
+            spread_pct: if bid > 0.0 && ask > bid {
+                Some((ask - bid) / ((ask + bid) / 2.0) * 100.0)
+            } else { None },
+            funding_rate_pct: parse_f64(&item["fundingRate"]) * 100.0,
+        })
+    }).collect();
+    rows.sort_by(|a, b| b.turnover_24h.partial_cmp(&a.turnover_24h).unwrap_or(std::cmp::Ordering::Equal));
+    rows
+}
+
+/// Gabung halaman-halaman kline (urutan apa pun, boleh tumpang tindih)
+/// jadi satu seri kronologis tanpa duplikat timestamp.
+pub fn merge_candles(pages: Vec<Vec<Candle>>, start_ms: i64) -> Vec<Candle> {
+    let mut by_ts: std::collections::BTreeMap<i64, Candle> = Default::default();
+    for page in pages {
+        for c in page {
+            if c.timestamp >= start_ms { by_ts.entry(c.timestamp).or_insert(c); }
+        }
+    }
+    by_ts.into_values().collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -276,6 +345,104 @@ impl BybitClient {
         Ok(candles)
     }
 
+    /// Screener semua USDT perpetual: ticker publik + status Trading dari
+    /// instruments-info (paginasi cursor). Gagal instruments tidak
+    /// menggagalkan screener, tapi ditandai supaya UI bisa jujur.
+    pub async fn get_screener(&self) -> Result<(Vec<ScreenerRow>, bool)> {
+        let result = self.get_public("/v5/market/tickers", "category=linear").await?;
+        let list = result["list"].as_array()
+            .ok_or_else(|| anyhow!("Daftar ticker kosong dari Bybit"))?.clone();
+
+        let mut trading: std::collections::HashSet<String> = Default::default();
+        let mut cursor = String::new();
+        let mut instruments_ok = true;
+        for _ in 0..10 {
+            let q = if cursor.is_empty() {
+                "category=linear&limit=1000".to_string()
+            } else {
+                format!("category=linear&limit=1000&cursor={}", cursor)
+            };
+            match self.get_public("/v5/market/instruments-info", &q).await {
+                Ok(r) => {
+                    if let Some(arr) = r["list"].as_array() {
+                        for it in arr {
+                            let ok = it["status"].as_str() == Some("Trading")
+                                && it["quoteCoin"].as_str() == Some("USDT")
+                                && it["contractType"].as_str() == Some("LinearPerpetual");
+                            if ok {
+                                if let Some(sym) = it["symbol"].as_str() {
+                                    trading.insert(sym.to_uppercase());
+                                }
+                            }
+                        }
+                    }
+                    cursor = r["nextPageCursor"].as_str().unwrap_or("").to_string();
+                    if cursor.is_empty() { break; }
+                }
+                Err(_) => { instruments_ok = false; break; }
+            }
+        }
+        let rows = if instruments_ok && !trading.is_empty() {
+            parse_screener(&list, Some(&trading))
+        } else {
+            parse_screener(&list, None)
+        };
+        Ok((rows, instruments_ok && !trading.is_empty()))
+    }
+
+    /// Kline historis rentang waktu dengan paginasi mundur (maks 1000
+    /// candle per panggilan Bybit). Berhenti di start_ms, saat halaman
+    /// kosong/tidak maju, atau batas max_candles. Data yang benar-benar
+    /// didapat dikembalikan apa adanya; pemanggil melaporkan kekurangannya.
+    pub async fn get_klines_range(
+        &self,
+        category: MarketCategory,
+        symbol: &str,
+        interval: &str,
+        start_ms: i64,
+        end_ms: i64,
+        max_candles: usize,
+    ) -> Result<Vec<Candle>> {
+        let mut pages: Vec<Vec<Candle>> = Vec::new();
+        let mut cursor_end = end_ms;
+        let mut total = 0usize;
+        for _ in 0..40 {
+            if total >= max_candles || cursor_end <= start_ms { break; }
+            let query = format!(
+                "category={}&symbol={}&interval={}&start={}&end={}&limit=1000",
+                category.as_bybit_str(), symbol.to_uppercase(), interval, start_ms, cursor_end
+            );
+            let result = self.get_public("/v5/market/kline", &query).await?;
+            let list = match result["list"].as_array() { Some(l) if !l.is_empty() => l.clone(), _ => break };
+            let page: Vec<Candle> = list.iter().filter_map(|item| {
+                let arr = item.as_array()?;
+                if arr.len() < 6 { return None; }
+                Some(Candle {
+                    timestamp: arr[0].as_str()?.parse().ok()?,
+                    open: arr[1].as_str()?.parse().ok()?,
+                    high: arr[2].as_str()?.parse().ok()?,
+                    low: arr[3].as_str()?.parse().ok()?,
+                    close: arr[4].as_str()?.parse().ok()?,
+                    volume: arr[5].as_str()?.parse().ok()?,
+                })
+            }).collect();
+            if page.is_empty() { break; }
+            let oldest = page.iter().map(|c| c.timestamp).min().unwrap_or(cursor_end);
+            total += page.len();
+            pages.push(page);
+            if oldest <= start_ms { break; }
+            // Mundur satu ms sebelum candle tertua halaman ini.
+            let next = oldest - 1;
+            if next >= cursor_end { break; }
+            cursor_end = next;
+        }
+        let mut merged = merge_candles(pages, start_ms);
+        if merged.len() > max_candles {
+            merged = merged.split_off(merged.len() - max_candles);
+        }
+        Ok(merged)
+    }
+
     pub async fn get_ticker(
         &self,
         category: MarketCategory,
@@ -301,6 +468,9 @@ impl BybitClient {
             volume_24h: parse_f64(&item["volume24h"]),
             bid1_price: parse_f64(&item["bid1Price"]),
             ask1_price: parse_f64(&item["ask1Price"]),
+            turnover_24h: parse_f64(&item["turnover24h"]),
+            funding_rate: parse_f64(&item["fundingRate"]),
+            mark_price: parse_f64(&item["markPrice"]),
         })
     }
 
@@ -538,6 +708,20 @@ impl BybitClient {
         self.post_signed("/v5/position/trading-stop", payload).await
     }
 
+    /// Geser SL ke harga eksplisit (breakeven/trailing), TP dipertahankan.
+    pub async fn set_trading_stop_prices(&self, symbol: &str, sl_price: f64, tp_price: f64) -> Result<Value> {
+        let prec = self.get_instrument_precision(MarketCategory::Linear, symbol).await?;
+        let payload = json!({
+            "category": "linear",
+            "symbol": symbol.to_uppercase(),
+            "takeProfit": format_step(floor_to_step(tp_price, prec.tick_size), prec.tick_size),
+            "stopLoss": format_step(floor_to_step(sl_price, prec.tick_size), prec.tick_size),
+            "tpslMode": "Full",
+            "positionIdx": 0,
+        });
+        self.post_signed("/v5/position/trading-stop", payload).await
+    }
+
     pub async fn close_linear_position(
         &self,
         symbol: &str,
@@ -592,4 +776,40 @@ fn format_step(val: f64, step: f64) -> String {
         s.split('.').nth(1).map(|d| d.trim_end_matches('0').len()).unwrap_or(4)
     };
     format!("{:.prec$}", val, prec = decimals)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn screener_filters_usdt_perp_and_sorts_by_turnover() {
+        let list = vec![
+            json!({"symbol":"BTCUSDT","lastPrice":"100","price24hPcnt":"0.05",
+                   "highPrice24h":"110","lowPrice24h":"90","volume24h":"10",
+                   "turnover24h":"1000","bid1Price":"99.9","ask1Price":"100.1","fundingRate":"0.0001"}),
+            json!({"symbol":"ETHUSDT","lastPrice":"10","price24hPcnt":"-0.02",
+                   "highPrice24h":"11","lowPrice24h":"9","volume24h":"100",
+                   "turnover24h":"5000","bid1Price":"0","ask1Price":"0","fundingRate":"0"}),
+            json!({"symbol":"BTCUSD","lastPrice":"100","turnover24h":"99999"}),
+            json!({"symbol":"DEADUSDT","lastPrice":"1","turnover24h":"7777"}),
+        ];
+        let trading: std::collections::HashSet<String> =
+            ["BTCUSDT".to_string(), "ETHUSDT".to_string()].into_iter().collect();
+        let rows = parse_screener(&list, Some(&trading));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].symbol, "ETHUSDT"); // turnover terbesar dulu
+        assert!(rows[0].spread_pct.is_none()); // bid/ask kosong = tidak diketahui
+        assert!((rows[1].change_24h_pct - 5.0).abs() < 1e-9);
+        assert!((rows[1].range_24h_pct - 20.0).abs() < 1e-9);
+        assert!(rows[1].spread_pct.unwrap() > 0.19);
+        // Tanpa instruments: DEADUSDT ikut, BTCUSD tetap tersaring.
+        assert_eq!(parse_screener(&list, None).len(), 3);
+    }
+    #[test]
+    fn merge_candles_dedupes_and_sorts() {
+        let c = |ts: i64| Candle { timestamp: ts, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0 };
+        let merged = merge_candles(vec![vec![c(3000), c(2000)], vec![c(2000), c(1000), c(500)]], 1000);
+        let ts: Vec<i64> = merged.iter().map(|x| x.timestamp).collect();
+        assert_eq!(ts, vec![1000, 2000, 3000]);
+    }
 }

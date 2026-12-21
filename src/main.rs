@@ -22,7 +22,7 @@ use tower_http::services::ServeDir;
 
 use crate::config::{live_locked, BotConfig, MarketCategory, StrategyKind, TradingMode, UpdateConfigRequest};
 use crate::engine::{spawn_bot_loop, AppState};
-use crate::strategies::{build_grid_plan, calc_ema, evaluate_live, run_backtest};
+use crate::strategies::{build_grid_plan, calc_ema, calc_rsi_series, evaluate_live, run_backtest};
 
 type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
@@ -116,6 +116,7 @@ async fn main() {
         .route("/bot/stop", post(stop_bot))
         .route("/account", get(get_account))
         .route("/market", get(get_market))
+        .route("/screener", get(get_screener))
         .route("/chart", get(get_chart))
         .route("/history", get(get_history))
         .route("/news", get(get_news))
@@ -184,6 +185,12 @@ async fn get_status(State(state): State<Arc<AppState>>) -> ApiResult {
         "max_trades_per_day": cfg.active_max_trades_per_day(),
         "cooldown_minutes": cfg.active_cooldown_minutes(),
         "live_locked": live_locked(),
+        "crash_stop": {
+            "active": state.crash_active.load(Ordering::Relaxed),
+            "btc_1h_change_pct": *state.btc_1h_change_pct.read().await,
+            "threshold_pct": cfg.crash_stop_pct,
+        },
+        "trailing_enabled": cfg.trailing_enabled,
     })))
 }
 
@@ -218,11 +225,12 @@ async fn update_config(
         cfg.strategy = strat;
     }
     if let Some(syms) = req.symbols {
-        let cleaned: Vec<String> = syms
-            .into_iter()
-            .map(|s| s.trim().to_uppercase())
-            .filter(|s| !s.is_empty())
-            .collect();
+        let mut cleaned: Vec<String> = Vec::new();
+        for sym in syms {
+            let sym = sym.trim().to_uppercase();
+            if !sym.is_empty() && !cleaned.contains(&sym) { cleaned.push(sym); }
+        }
+        cleaned.truncate(10); // pagar: maks 10 koin dipantau
         if !cleaned.is_empty() {
             cfg.symbols = cleaned;
         }
@@ -268,6 +276,8 @@ async fn update_config(
     if let Some(v) = req.scalp_position_size_pct { cfg.scalp_position_size_pct = v; }
     if let Some(v) = req.taker_fee_pct { cfg.taker_fee_pct = v; }
     if let Some(v) = req.max_spread_pct { cfg.max_spread_pct = v; }
+    if let Some(v) = req.crash_stop_pct { cfg.crash_stop_pct = v; }
+    if let Some(v) = req.trailing_enabled { cfg.trailing_enabled = v; }
     cfg.sanitize();
     if let Some(k) = req.demo_api_key {
         if !k.trim().is_empty() {
@@ -435,6 +445,27 @@ async fn get_account(State(state): State<Arc<AppState>>) -> ApiResult {
     })))
 }
 
+/// Screener semua USDT perpetual dari ticker publik Bybit.
+async fn get_screener(State(state): State<Arc<AppState>>) -> ApiResult {
+    let (client, cfg) = state.build_client().await;
+    let (rows, instruments_checked) = client.get_screener().await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY,
+            format!("Gagal ambil screener Bybit: {}", e)))?;
+    Ok(Json(json!({
+        "ok": true,
+        "count": rows.len(),
+        "instruments_checked": instruments_checked,
+        "selected": cfg.symbols,
+        "fetched_at": chrono::Utc::now().to_rfc3339(),
+        "note": if instruments_checked {
+            "Semua USDT perpetual berstatus Trading di Bybit, urut turnover 24 jam."
+        } else {
+            "Status Trading tidak terverifikasi (instruments-info gagal); daftar dari ticker saja, bisa memuat koin yang sudah tidak diperdagangkan."
+        },
+        "items": rows,
+    })))
+}
+
 #[derive(Serialize)]
 struct MarketRow {
     symbol: String,
@@ -489,6 +520,10 @@ struct BacktestRequest {
     category: MarketCategory,
     interval: String,
     candles: Option<usize>,
+    /// Rentang historis dalam hari (7-90). Bila diisi, kline diambil
+    /// dengan paginasi; `candles` lama tetap didukung.
+    days: Option<u32>,
+    spread_pct: Option<f64>,
     initial_capital: Option<f64>,
     order_usdt: Option<f64>,
     leverage: Option<u32>,
@@ -496,17 +531,86 @@ struct BacktestRequest {
     take_profit_pct: Option<f64>,
 }
 
+fn interval_minutes(interval: &str) -> Option<i64> {
+    match interval {
+        "1" => Some(1), "3" => Some(3), "5" => Some(5), "15" => Some(15),
+        "30" => Some(30), "60" => Some(60), "120" => Some(120),
+        "240" => Some(240), "360" => Some(360), "720" => Some(720),
+        "D" => Some(1440), "W" => Some(10080),
+        _ => None,
+    }
+}
+
 async fn post_backtest(
     State(state): State<Arc<AppState>>,
     Json(req): Json<BacktestRequest>,
 ) -> ApiResult {
     let (client, cfg) = state.build_client().await;
-    let limit = req.candles.unwrap_or(500).clamp(100, 1000);
+    let mins = interval_minutes(&req.interval)
+        .ok_or_else(|| api_err(StatusCode::BAD_REQUEST,
+            format!("Timeframe '{}' tidak dikenal. Pakai 1, 5, 15, 60, 240, atau D.", req.interval)))?;
 
-    let candles = client
-        .get_klines(req.category, &req.symbol, &req.interval, limit)
-        .await
-        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("Gagal ambil data historis: {}", e)))?;
+    // Batas jelas: maks 90 hari dan maks 30.000 candle per backtest.
+    const MAX_CANDLES: usize = 30_000;
+    let (candles, meta) = if let Some(days_req) = req.days {
+        let days = days_req.clamp(1, 90);
+        let wanted = (days as i64 * 1440 / mins) as usize;
+        let capped = wanted > MAX_CANDLES;
+        let fetch_days = if capped {
+            ((MAX_CANDLES as i64 * mins) / 1440).max(1)
+        } else { days as i64 };
+        let end_ms = chrono::Utc::now().timestamp_millis();
+        let start_ms = end_ms - fetch_days * 86_400_000;
+        let candles = client
+            .get_klines_range(req.category, &req.symbol, &req.interval,
+                              start_ms, end_ms, MAX_CANDLES)
+            .await
+            .map_err(|e| api_err(StatusCode::BAD_GATEWAY,
+                format!("Gagal ambil data historis: {}", e)))?;
+        if candles.len() < 70 {
+            return Err(api_err(StatusCode::BAD_GATEWAY, format!(
+                "Data historis {} hanya {} candle — tidak cukup untuk backtest. Coba timeframe lebih besar atau koin lain.",
+                req.symbol.to_uppercase(), candles.len())));
+        }
+        let meta = json!({
+            "requested_days": days,
+            "fetched_days": fetch_days,
+            "candles_wanted": wanted,
+            "candles_fetched": candles.len(),
+            "truncated": capped,
+            "note": if capped {
+                format!("Batas {} candle: {} hari TF {} dipotong jadi {} hari terakhir.",
+                        MAX_CANDLES, days, req.interval, fetch_days)
+            } else if (candles.len() as i64) < wanted as i64 - 2 {
+                "Candle yang didapat lebih sedikit dari rentang diminta (koin mungkin baru listing atau data Bybit tidak lengkap).".to_string()
+            } else {
+                "Rentang penuh terambil dari Bybit.".to_string()
+            },
+        });
+        (candles, meta)
+    } else {
+        let limit = req.candles.unwrap_or(500).clamp(100, 1000);
+        let candles = client
+            .get_klines(req.category, &req.symbol, &req.interval, limit)
+            .await
+            .map_err(|e| api_err(StatusCode::BAD_GATEWAY,
+                format!("Gagal ambil data historis: {}", e)))?;
+        let meta = json!({ "requested_days": null, "candles_fetched": candles.len(),
+                           "truncated": false, "note": "Mode candle terakhir." });
+        (candles, meta)
+    };
+
+    // Spread estimasi: dari request, atau spread ticker hidup koin itu,
+    // atau batas config. Sumbernya dilaporkan, tidak disembunyikan.
+    let (spread_pct, spread_source) = if let Some(v) = req.spread_pct {
+        (v.clamp(0.0, 2.0), "diatur manual")
+    } else {
+        match client.get_ticker(req.category, &req.symbol).await
+            .ok().and_then(|t| t.spread_pct()) {
+            Some(sp) => (sp, "spread ticker hidup saat backtest dijalankan"),
+            None => (cfg.max_spread_pct, "spread hidup tidak tersedia; memakai batas maks config"),
+        }
+    };
 
     let result = run_backtest(
         &req.symbol,
@@ -520,11 +624,14 @@ async fn post_backtest(
         req.stop_loss_pct.unwrap_or(cfg.stop_loss_pct).clamp(0.2, 50.0),
         req.take_profit_pct.unwrap_or(cfg.take_profit_pct).clamp(0.2, 200.0),
         cfg.taker_fee_pct,
+        spread_pct,
     );
 
     Ok(Json(json!({
         "ok": true,
         "result": result,
+        "meta": meta,
+        "spread_source": spread_source,
     })))
 }
 
@@ -604,22 +711,33 @@ async fn post_close_position(
 }
 
 #[derive(Deserialize)]
-struct SymbolQuery { symbol: Option<String> }
+struct SymbolQuery { symbol: Option<String>, interval: Option<String> }
 
 async fn get_chart(State(state): State<Arc<AppState>>, Query(q): Query<SymbolQuery>) -> ApiResult {
     let (client, cfg) = state.build_client().await;
     let symbol = q.symbol.unwrap_or_else(|| cfg.symbols.first().cloned().unwrap_or_else(|| "BTCUSDT".into()))
         .trim().to_uppercase();
-    let candles = client.get_klines(cfg.category, &symbol, cfg.active_interval(), 120).await
+    // Timeframe chart bebas dipilih (ala TradingView); sinyal bot tetap
+    // dari timeframe aktif bot, dan itu dinyatakan di respons.
+    let interval = q.interval
+        .filter(|iv| interval_minutes(iv).is_some())
+        .unwrap_or_else(|| cfg.active_interval().to_string());
+    let candles = client.get_klines(cfg.category, &symbol, &interval, 200).await
         .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("Gagal ambil candle {}: {}", symbol, e)))?;
     let closes: Vec<f64> = candles.iter().map(|c| c.close).collect();
     let price = closes.last().copied().unwrap_or(0.0);
+    // Sinyal hanya bermakna pada TF aktif bot; TF lain = lihat saja.
+    let signal = if interval == cfg.active_interval() {
+        Some(evaluate_live(cfg.active_strategy(), cfg.category, &candles))
+    } else { None };
     Ok(Json(json!({
-        "ok": true, "symbol": symbol, "interval": cfg.active_interval(), "tempo": cfg.tempo,
+        "ok": true, "symbol": symbol, "interval": interval,
+        "bot_interval": cfg.active_interval(), "tempo": cfg.tempo,
         "candles": candles,
         "ema9": calc_ema(&closes, 9), "ema21": calc_ema(&closes, 21), "ema50": calc_ema(&closes, 50),
+        "rsi14": calc_rsi_series(&closes, 14),
         "grid": build_grid_plan(&symbol, price, cfg.max_capital_usdt, cfg.grid_levels, cfg.grid_range_pct),
-        "signal": evaluate_live(cfg.active_strategy(), cfg.category, &candles),
+        "signal": signal,
     })))
 }
 
@@ -634,7 +752,7 @@ async fn get_history(State(state): State<Arc<AppState>>) -> ApiResult {
     let (client, cfg) = state.build_client().await;
     if !cfg.has_active_credentials() {
         return Ok(Json(json!({"ok": true, "available": false,
-            "message": "API key demo belum terhubung, riwayat tidak tersedia.", "items": [], "summary": []})));
+            "message": "API key demo belum terhubung, riwayat tidak tersedia.", "items": [], "summary": [], "stats": null})));
     }
     match client.get_closed_pnl(100).await {
         Ok(items) => {
@@ -649,11 +767,37 @@ async fn get_history(State(state): State<Arc<AppState>>) -> ApiResult {
                 json!({"symbol": symbol, "realized_pnl": pnl, "transactions": n,
                        "avg_daily_pnl": pnl / days, "days": days})
             }).collect();
+            let wins: Vec<f64> = items.iter().map(|t| t.closed_pnl).filter(|v| *v > 0.0).collect();
+            let losses: Vec<f64> = items.iter().map(|t| t.closed_pnl).filter(|v| *v <= 0.0).collect();
+            let gross_profit: f64 = wins.iter().sum();
+            let gross_loss: f64 = losses.iter().sum();
+            let net: f64 = items.iter().map(|t| t.closed_pnl).sum();
+            // Saldo asli bila wallet bisa dibaca; null bila tidak.
+            let balance = client.get_wallet_balance().await.ok().map(|w| w.total_equity);
+            let stats = json!({
+                "total_trades": items.len(),
+                "winning_trades": wins.len(),
+                "losing_trades": losses.len(),
+                "win_rate_pct": if items.is_empty() { None } else {
+                    Some(wins.len() as f64 / items.len() as f64 * 100.0) },
+                "gross_profit": gross_profit,
+                "gross_loss": gross_loss,
+                "net_pnl": net,
+                "profit_factor": if gross_loss < 0.0 {
+                    Some(gross_profit / gross_loss.abs()) } else { None },
+                "avg_win": if wins.is_empty() { None } else { Some(gross_profit / wins.len() as f64) },
+                "avg_loss": if losses.is_empty() { None } else { Some(gross_loss / losses.len() as f64) },
+                "best_trade": items.iter().map(|t| t.closed_pnl).fold(f64::MIN, f64::max),
+                "worst_trade": items.iter().map(|t| t.closed_pnl).fold(f64::MAX, f64::min),
+                "balance": balance,
+                "note": "Statistik dari maks 100 trade tertutup terakhir yang diberikan API Bybit, bukan seluruh umur akun.",
+            });
             Ok(Json(json!({"ok": true, "available": true,
-                "message": "Riwayat PnL tertutup asli dari Bybit.", "items": items, "summary": summary})))
+                "message": "Riwayat PnL tertutup asli dari Bybit.", "items": items,
+                "summary": summary, "stats": stats})))
         }
         Err(e) => Ok(Json(json!({"ok": true, "available": false,
             "message": format!("Riwayat PnL tidak tersedia dari API demo: {}", e),
-            "items": [], "summary": []}))),
+            "items": [], "summary": [], "stats": null}))),
     }
 }

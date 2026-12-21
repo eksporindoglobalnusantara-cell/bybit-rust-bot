@@ -139,6 +139,15 @@ pub struct BotConfig {
     /// Entry dilewati bila spread bid-ask lebih lebar dari ini (% harga).
     #[serde(default = "default_max_spread_pct")]
     pub max_spread_pct: f64,
+    /// V4 crash-stop: BTC turun >= sekian % dalam 1 jam -> berhenti
+    /// entry baru (posisi lama tetap dijaga SL/TP). 0 = mati.
+    #[serde(default = "default_crash_stop_pct")]
+    pub crash_stop_pct: f64,
+    /// V4 breakeven+trailing: sesudah gerak untung >= SL% (1R), SL
+    /// digeser ke breakeven+biaya lalu mengikuti harga terbaik sejauh
+    /// SL%. SL hanya mengetat, tidak pernah melonggar.
+    #[serde(default = "default_true")]
+    pub trailing_enabled: bool,
     /// API Keys per mode
     #[serde(default)]
     pub demo_api_key: String,
@@ -182,6 +191,8 @@ fn default_scalp_max_trades() -> usize { 12 }
 fn default_scalp_size_pct() -> f64 { 5.0 }
 fn default_taker_fee_pct() -> f64 { 0.055 }
 fn default_max_spread_pct() -> f64 { 0.08 }
+fn default_crash_stop_pct() -> f64 { 3.0 }
+fn default_true() -> bool { true }
 
 impl Default for TempoMode {
     fn default() -> Self { TempoMode::Normal }
@@ -229,6 +240,8 @@ impl Default for BotConfig {
             scalp_position_size_pct: default_scalp_size_pct(),
             taker_fee_pct: default_taker_fee_pct(),
             max_spread_pct: default_max_spread_pct(),
+            crash_stop_pct: default_crash_stop_pct(),
+            trailing_enabled: true,
             demo_api_key: String::new(),
             demo_api_secret: String::new(),
             testnet_api_key: String::new(),
@@ -321,6 +334,8 @@ impl BotConfig {
         self.scalp_position_size_pct = self.scalp_position_size_pct.clamp(1.0, 15.0);
         self.taker_fee_pct = self.taker_fee_pct.clamp(0.0, 0.5);
         self.max_spread_pct = self.max_spread_pct.clamp(0.01, 0.5);
+        self.crash_stop_pct = if self.crash_stop_pct <= 0.0 { 0.0 }
+            else { self.crash_stop_pct.clamp(0.5, 20.0) };
         if live_locked() && self.mode == TradingMode::Live {
             self.mode = TradingMode::Demo;
         }
@@ -402,6 +417,8 @@ impl BotConfig {
             scalp_position_size_pct: self.scalp_position_size_pct,
             taker_fee_pct: self.taker_fee_pct,
             max_spread_pct: self.max_spread_pct,
+            crash_stop_pct: self.crash_stop_pct,
+            trailing_enabled: self.trailing_enabled,
             active_interval: self.active_interval().to_string(),
             active_cooldown_minutes: self.active_cooldown_minutes(),
             active_stop_loss_pct: self.active_stop_loss_pct(),
@@ -467,6 +484,8 @@ pub struct PublicBotConfig {
     pub scalp_position_size_pct: f64,
     pub taker_fee_pct: f64,
     pub max_spread_pct: f64,
+    pub crash_stop_pct: f64,
+    pub trailing_enabled: bool,
     pub active_interval: String,
     pub active_cooldown_minutes: u64,
     pub active_stop_loss_pct: f64,
@@ -516,6 +535,8 @@ pub struct UpdateConfigRequest {
     pub scalp_position_size_pct: Option<f64>,
     pub taker_fee_pct: Option<f64>,
     pub max_spread_pct: Option<f64>,
+    pub crash_stop_pct: Option<f64>,
+    pub trailing_enabled: Option<bool>,
     pub demo_api_key: Option<String>,
     pub demo_api_secret: Option<String>,
     pub testnet_api_key: Option<String>,

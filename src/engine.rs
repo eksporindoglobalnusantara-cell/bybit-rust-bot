@@ -9,7 +9,7 @@ use tokio::sync::RwLock;
 use crate::bybit::BybitClient;
 use crate::config::{BotConfig, MarketCategory, StrategyKind};
 use crate::news::{fetch_news, NewsGate};
-use crate::strategies::{estimate_trade_cost, evaluate_live, SignalAction};
+use crate::strategies::{desired_stop_loss, estimate_trade_cost, evaluate_live, SignalAction};
 
 const MAX_LOGS: usize = 120;
 const KILL_SWITCH_FILE: &str = "STOP";
@@ -32,6 +32,12 @@ pub struct AppState {
     pub acted_candle: RwLock<HashMap<String, (i64, String)>>,
     pub day_trades: RwLock<(String, usize)>,
     pub news_cache: RwLock<Option<(DateTime<Utc>, NewsGate)>>,
+    /// V4 crash-stop: status + perubahan BTC 1 jam terakhir yang terukur.
+    pub crash_active: AtomicBool,
+    pub btc_1h_change_pct: RwLock<Option<f64>>,
+    last_crash_alert: RwLock<Option<DateTime<Utc>>>,
+    /// Harga terbaik per simbol sejak posisi terlihat (trailing).
+    peak_price: RwLock<HashMap<String, f64>>,
     pub local_ip: String,
     pub port: u16,
     http: reqwest::Client,
@@ -49,6 +55,10 @@ impl AppState {
             acted_candle: RwLock::new(HashMap::new()),
             day_trades: RwLock::new((String::new(), 0)),
             news_cache: RwLock::new(None),
+            crash_active: AtomicBool::new(false),
+            btc_1h_change_pct: RwLock::new(None),
+            last_crash_alert: RwLock::new(None),
+            peak_price: RwLock::new(HashMap::new()),
             local_ip,
             port,
             http: reqwest::Client::builder()
@@ -220,6 +230,40 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
         }
     }
 
+    // V4 breakeven + trailing: SL hanya mengetat sesudah untung >= 1R.
+    if cfg.trailing_enabled {
+        let mut peaks = state.peak_price.write().await;
+        let live_syms: std::collections::HashSet<String> =
+            open_positions.iter().map(|p| p.symbol.to_uppercase()).collect();
+        peaks.retain(|k, _| live_syms.contains(k));
+        for pos in &open_positions {
+            let is_long = pos.side == "Buy";
+            let mark = if pos.mark_price > 0.0 { pos.mark_price } else { pos.avg_price };
+            let peak = peaks.entry(pos.symbol.to_uppercase()).or_insert(mark);
+            *peak = if is_long { peak.max(mark) } else { peak.min(mark) };
+            let peak = *peak;
+            let cur_sl: f64 = pos.stop_loss.parse().unwrap_or(0.0);
+            let cur_tp: f64 = pos.take_profit.parse().unwrap_or(0.0);
+            if cur_sl <= 0.0 || cur_tp <= 0.0 { continue; }
+            let dist = cfg.active_stop_loss_pct();
+            if let Some(new_sl) = desired_stop_loss(
+                is_long, pos.avg_price, mark, peak, cur_sl,
+                dist, dist, cfg.taker_fee_pct * 2.0 + 0.02) {
+                match client.set_trading_stop_prices(&pos.symbol, new_sl, cur_tp).await {
+                    Ok(_) => {
+                        let msg = format!(
+                            "{} SL digeser {:.4} -> {:.4} (breakeven/trailing, entry {:.4}, harga terbaik {:.4}). TP tetap {:.4}.",
+                            pos.symbol, cur_sl, new_sl, pos.avg_price, peak, cur_tp);
+                        state.push_log("SUCCESS", &msg).await;
+                        state.notify_telegram(&msg).await;
+                    }
+                    Err(e) => state.push_log("WARN", format!(
+                        "Gagal geser SL {}: {}", pos.symbol, e)).await,
+                }
+            }
+        }
+    }
+
     // Batas rugi harian: realized hari ini (bila API memberi) + berjalan.
     let midnight = Utc::now().date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis();
     let realized_today = client.get_closed_pnl(50).await
@@ -238,6 +282,46 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
         return;
     }
     state.daily_loss_tripped.store(false, Ordering::Relaxed);
+
+    // V4 crash-stop: BTC turun tajam 1 jam -> entry baru berhenti.
+    // Penutupan posisi TIDAK diblokir. Gagal ukur = tidak mengarang:
+    // status lama dipertahankan dan dicatat.
+    let mut crash_block = false;
+    if cfg.crash_stop_pct > 0.0 {
+        match client.get_klines(cfg.category, "BTCUSDT", "5", 15).await {
+            Ok(candles) if candles.len() >= 14 => {
+                let latest_closed = candles[candles.len() - 2].close;
+                let hour_ago = candles[candles.len() - 14].close;
+                if hour_ago > 0.0 {
+                    let change = (latest_closed - hour_ago) / hour_ago * 100.0;
+                    *state.btc_1h_change_pct.write().await = Some(change);
+                    crash_block = change <= -cfg.crash_stop_pct;
+                    let was = state.crash_active.swap(crash_block, Ordering::Relaxed);
+                    if crash_block && !was {
+                        let msg = format!(
+                            "CRASH-STOP aktif: BTC {:+.2}% dalam 1 jam (batas -{:.1}%). Entry baru berhenti; posisi terbuka tetap dijaga SL/TP dan sinyal penutupan tetap jalan.",
+                            change, cfg.crash_stop_pct);
+                        state.push_log("WARN", &msg).await;
+                        let mut last = state.last_crash_alert.write().await;
+                        if last.map(|t| (Utc::now() - t).num_minutes() >= 60).unwrap_or(true) {
+                            *last = Some(Utc::now());
+                            drop(last);
+                            state.notify_telegram(&msg).await;
+                        }
+                    } else if !crash_block && was {
+                        state.push_log("INFO", format!(
+                            "Crash-stop lepas: BTC {:+.2}% dalam 1 jam.", change)).await;
+                    }
+                }
+            }
+            Ok(_) => state.push_log("WARN",
+                "Crash-stop: candle BTC belum cukup untuk mengukur 1 jam.").await,
+            Err(e) => state.push_log("WARN", format!(
+                "Crash-stop gagal mengukur BTC 1 jam: {}", e)).await,
+        }
+    } else {
+        state.crash_active.store(false, Ordering::Relaxed);
+    }
 
     let gate = state.news_gate().await;
     let (longs_allowed, size_factor) = gate.entry_policy();
@@ -284,6 +368,12 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
             continue; // maks 1 posisi per simbol
         }
 
+        if crash_block {
+            state.push_log("WARN", format!(
+                "{} {} dilewati: crash-stop BTC aktif.", symbol, action_name)).await;
+            state.mark_seen(symbol, sig.candle_time, action_name).await;
+            continue;
+        }
         if positions_now >= cfg.max_open_positions { continue; }
         if !state.cooldown_ok(symbol, cfg.active_cooldown_minutes()).await {
             state.push_log("INFO", format!(

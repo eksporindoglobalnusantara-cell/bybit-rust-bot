@@ -33,6 +33,8 @@ pub struct BacktestTrade {
     pub pnl_usdt: f64,
     pub pnl_pct: f64,
     pub exit_reason: String,
+    pub fees_usdt: f64,
+    pub spread_cost_usdt: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,8 +53,25 @@ pub struct BacktestResult {
     pub losing_trades: usize,
     pub win_rate_pct: f64,
     pub max_drawdown_pct: f64,
+    /// None bila tidak ada trade kalah (profit factor tak terhingga) —
+    /// jangan ditampilkan sebagai angka karangan.
+    pub profit_factor: Option<f64>,
+    pub gross_profit_usdt: f64,
+    pub gross_loss_usdt: f64,
+    pub avg_win_usdt: f64,
+    pub avg_loss_usdt: f64,
+    pub expectancy_usdt: f64,
+    pub best_trade_usdt: f64,
+    pub worst_trade_usdt: f64,
+    pub total_fees_usdt: f64,
+    pub total_spread_cost_usdt: f64,
+    pub spread_pct_used: f64,
+    pub period_start: i64,
+    pub period_end: i64,
+    pub buy_hold_return_pct: f64,
     pub equity_curve: Vec<f64>,
     pub recent_trades: Vec<BacktestTrade>,
+    pub warnings: Vec<String>,
 }
 
 /// Compute Exponential Moving Average series.
@@ -113,6 +132,65 @@ pub fn calc_rsi(values: &[f64], period: usize) -> f64 {
     }
     let rs = avg_gain / avg_loss;
     100.0 - (100.0 / (1.0 + rs))
+}
+
+/// RSI Wilder untuk SETIAP candle (panel chart). None selama pemanasan.
+/// Nilai terakhir sama persis dengan calc_rsi pada seri yang sama.
+pub fn calc_rsi_series(values: &[f64], period: usize) -> Vec<Option<f64>> {
+    let mut out: Vec<Option<f64>> = vec![None; values.len()];
+    if values.len() <= period || period == 0 { return out; }
+    let mut gains = 0.0;
+    let mut losses = 0.0;
+    for i in 1..=period {
+        let diff = values[i] - values[i - 1];
+        if diff >= 0.0 { gains += diff; } else { losses -= diff; }
+    }
+    let mut avg_gain = gains / period as f64;
+    let mut avg_loss = losses / period as f64;
+    let rsi = |g: f64, l: f64| if l == 0.0 { 100.0 } else { 100.0 - 100.0 / (1.0 + g / l) };
+    out[period] = Some(rsi(avg_gain, avg_loss));
+    for i in (period + 1)..values.len() {
+        let diff = values[i] - values[i - 1];
+        let gain = if diff > 0.0 { diff } else { 0.0 };
+        let loss = if diff < 0.0 { -diff } else { 0.0 };
+        avg_gain = (avg_gain * (period as f64 - 1.0) + gain) / period as f64;
+        avg_loss = (avg_loss * (period as f64 - 1.0) + loss) / period as f64;
+        out[i] = Some(rsi(avg_gain, avg_loss));
+    }
+    out
+}
+
+/// Stop loss yang diinginkan untuk breakeven + trailing, atau None bila
+/// SL sekarang sudah sama/lebih baik. Aturan aman: SL HANYA boleh
+/// mengetat (tidak pernah melonggar), hanya sesudah gerak untung
+/// mencapai trigger, dan tidak menempel harga sekarang.
+/// `peak` = harga terbaik yang pernah terlihat sejak posisi dibuka.
+pub fn desired_stop_loss(is_long: bool, entry: f64, mark: f64, peak: f64,
+                         current_sl: f64, trigger_pct: f64, trail_dist_pct: f64,
+                         fee_buffer_pct: f64) -> Option<f64> {
+    if entry <= 0.0 || mark <= 0.0 || current_sl <= 0.0 { return None; }
+    let move_pct = if is_long { (peak - entry) / entry * 100.0 }
+                   else { (entry - peak) / entry * 100.0 };
+    if move_pct < trigger_pct { return None; }
+    let desired = if is_long {
+        let breakeven = entry * (1.0 + fee_buffer_pct / 100.0);
+        let trailing = peak * (1.0 - trail_dist_pct / 100.0);
+        let d = breakeven.max(trailing);
+        // Jaga jarak aman dari harga sekarang supaya tidak langsung kena
+        // oleh noise/spread sesaat sesudah digeser.
+        let cap = mark * (1.0 - 0.05 / 100.0);
+        d.min(cap)
+    } else {
+        let breakeven = entry * (1.0 - fee_buffer_pct / 100.0);
+        let trailing = peak * (1.0 + trail_dist_pct / 100.0);
+        let d = breakeven.min(trailing);
+        let floor = mark * (1.0 + 0.05 / 100.0);
+        d.max(floor)
+    };
+    // Hanya geser bila perbaikan berarti (>0,05% dari entry): hemat API
+    // dan tidak mengejar noise.
+    let improvement = if is_long { desired - current_sl } else { current_sl - desired };
+    if improvement > entry * 0.05 / 100.0 { Some(desired) } else { None }
 }
 
 /// Compute Bollinger Bands (middle, upper, lower) at the latest candle.
@@ -380,7 +458,12 @@ pub fn estimate_trade_cost(margin: f64, leverage: u32, taker_fee_pct: f64,
     }
 }
 
-/// Run historical backtest over fetched Bybit candles.
+/// Backtest historis serius. Strategi dinilai dengan fungsi yang SAMA
+/// dengan live (evaluate_strategy) pada jendela 119 candle tertutup —
+/// persis masukan live (120 candle, yang berjalan dibuang). Sinyal di
+/// close candle i, entry di OPEN candle i+1 (bukan harga close yang
+/// sudah lewat). Biaya: fee taker 2 sisi + estimasi spread satu kali
+/// pulang-pergi, diitemkan per trade. Slippage & funding TIDAK termasuk.
 pub fn run_backtest(
     symbol: &str,
     strategy: StrategyKind,
@@ -393,154 +476,147 @@ pub fn run_backtest(
     stop_loss_pct: f64,
     take_profit_pct: f64,
     taker_fee_pct: f64,
+    spread_pct: f64,
 ) -> BacktestResult {
-    let fee_rate = taker_fee_pct / 100.0; // fee taker per sisi, dipotong 2x; spread/slippage TIDAK termasuk
+    let fee_rate = taker_fee_pct / 100.0;
+    let spread_rate = spread_pct.max(0.0) / 100.0;
     let eff_leverage = if category == MarketCategory::Linear {
-        leverage.max(1) as f64
-    } else {
-        1.0
-    };
+        leverage.clamp(1, 3) as f64
+    } else { 1.0 };
 
     let mut capital = initial_capital;
     let mut peak_capital = initial_capital;
     let mut max_drawdown_pct = 0.0_f64;
     let mut equity_curve = Vec::new();
-    let mut trades = Vec::new();
-
-    // Open position state: (is_long, entry_price, entry_time, margin_used)
+    let mut trades: Vec<BacktestTrade> = Vec::new();
     let mut open_pos: Option<(bool, f64, i64, f64)> = None;
+    // Sinyal close candle ini dieksekusi di open candle berikutnya.
+    let mut pending: Option<bool> = None; // Some(true)=long, Some(false)=short
+
+    let close_trade = |trades: &mut Vec<BacktestTrade>, capital: &mut f64,
+                       is_long: bool, entry_price: f64, entry_time: i64,
+                       margin: f64, exit_price: f64, exit_time: i64, reason: &str| {
+        let raw_pct = if is_long { (exit_price - entry_price) / entry_price }
+                      else { (entry_price - exit_price) / entry_price };
+        let notional = margin * eff_leverage;
+        let fees = notional * fee_rate * 2.0;
+        let spread_cost = notional * spread_rate;
+        let net_pnl = notional * raw_pct - fees - spread_cost;
+        *capital += net_pnl;
+        trades.push(BacktestTrade {
+            entry_time, exit_time,
+            side: if is_long { "LONG" } else { "SHORT" }.to_string(),
+            entry_price, exit_price,
+            pnl_usdt: net_pnl,
+            pnl_pct: if margin > 0.0 { net_pnl / margin * 100.0 } else { 0.0 },
+            exit_reason: reason.to_string(),
+            fees_usdt: fees,
+            spread_cost_usdt: spread_cost,
+        });
+    };
 
     let start_idx = 60.min(candles.len());
     for i in start_idx..candles.len() {
         let c = &candles[i];
 
-        // 1. Check SL / TP on active position first
-        if let Some((is_long, entry_price, entry_time, margin)) = open_pos {
-            let sl_price = if is_long {
-                entry_price * (1.0 - stop_loss_pct / 100.0)
-            } else {
-                entry_price * (1.0 + stop_loss_pct / 100.0)
-            };
-            let tp_price = if is_long {
-                entry_price * (1.0 + take_profit_pct / 100.0)
-            } else {
-                entry_price * (1.0 - take_profit_pct / 100.0)
-            };
+        // 1. Entry tertunda dari sinyal close candle sebelumnya: open ini.
+        if open_pos.is_none() {
+            if let Some(is_long) = pending.take() {
+                if capital > 10.0 {
+                    let margin = order_usdt.min(capital * 0.95);
+                    open_pos = Some((is_long, c.open, c.timestamp, margin));
+                }
+            }
+        } else {
+            pending = None;
+        }
 
+        // 2. SL/TP intra-candle. Bila keduanya tersentuh di candle yang
+        // sama, urutannya tidak diketahui — diasumsikan SL dulu
+        // (pesimistis, bukan menguntungkan hasil).
+        if let Some((is_long, entry_price, entry_time, margin)) = open_pos {
+            let sl_price = if is_long { entry_price * (1.0 - stop_loss_pct / 100.0) }
+                           else { entry_price * (1.0 + stop_loss_pct / 100.0) };
+            let tp_price = if is_long { entry_price * (1.0 + take_profit_pct / 100.0) }
+                           else { entry_price * (1.0 - take_profit_pct / 100.0) };
             let exit_hit = if is_long {
-                if c.low <= sl_price {
-                    Some((sl_price, "Stop Loss"))
-                } else if c.high >= tp_price {
-                    Some((tp_price, "Take Profit"))
-                } else {
-                    None
-                }
-            } else if c.high >= sl_price {
-                Some((sl_price, "Stop Loss"))
-            } else if c.low <= tp_price {
-                Some((tp_price, "Take Profit"))
-            } else {
-                None
-            };
-
+                if c.low <= sl_price { Some((sl_price, "Stop Loss")) }
+                else if c.high >= tp_price { Some((tp_price, "Take Profit")) }
+                else { None }
+            } else if c.high >= sl_price { Some((sl_price, "Stop Loss")) }
+            else if c.low <= tp_price { Some((tp_price, "Take Profit")) }
+            else { None };
             if let Some((exit_price, reason)) = exit_hit {
-                let raw_pct = if is_long {
-                    (exit_price - entry_price) / entry_price
-                } else {
-                    (entry_price - exit_price) / entry_price
-                };
-                let notional = margin * eff_leverage;
-                let gross_pnl = notional * raw_pct;
-                let fees = notional * fee_rate * 2.0;
-                let net_pnl = gross_pnl - fees;
-                capital += net_pnl;
-
-                trades.push(BacktestTrade {
-                    entry_time,
-                    exit_time: c.timestamp,
-                    side: if is_long { "LONG" } else { "SHORT" }.to_string(),
-                    entry_price,
-                    exit_price,
-                    pnl_usdt: net_pnl,
-                    pnl_pct: (net_pnl / margin) * 100.0,
-                    exit_reason: reason.to_string(),
-                });
+                close_trade(&mut trades, &mut capital, is_long, entry_price,
+                            entry_time, margin, exit_price, c.timestamp, reason);
                 open_pos = None;
             }
         }
 
-        // 2. Evaluate signal if no position open (or close on opposite signal)
-        let sig = evaluate_strategy(strategy, category, &candles[..=i]);
+        // 3. Sinyal candle tertutup ini (jendela 119 = masukan live).
+        let win_start = i.saturating_sub(118);
+        let sig = evaluate_strategy(strategy, category, &candles[win_start..=i]);
 
         if let Some((is_long, entry_price, entry_time, margin)) = open_pos {
-            let should_flip_close = (is_long && sig.action == SignalAction::Sell)
+            let opposite = (is_long && sig.action == SignalAction::Sell)
                 || (!is_long && sig.action == SignalAction::Buy);
-            if should_flip_close {
-                let exit_price = c.close;
-                let raw_pct = if is_long {
-                    (exit_price - entry_price) / entry_price
-                } else {
-                    (entry_price - exit_price) / entry_price
-                };
-                let notional = margin * eff_leverage;
-                let net_pnl = (notional * raw_pct) - (notional * fee_rate * 2.0);
-                capital += net_pnl;
-
-                trades.push(BacktestTrade {
-                    entry_time,
-                    exit_time: c.timestamp,
-                    side: if is_long { "LONG" } else { "SHORT" }.to_string(),
-                    entry_price,
-                    exit_price,
-                    pnl_usdt: net_pnl,
-                    pnl_pct: (net_pnl / margin) * 100.0,
-                    exit_reason: "Opposite Signal".to_string(),
-                });
+            if opposite {
+                close_trade(&mut trades, &mut capital, is_long, entry_price,
+                            entry_time, margin, c.close, c.timestamp, "Opposite Signal");
                 open_pos = None;
             }
-        }
-
-        if open_pos.is_none() && capital > 10.0 {
-            let margin = order_usdt.min(capital * 0.95);
+        } else if pending.is_none() {
             match sig.action {
-                SignalAction::Buy => {
-                    open_pos = Some((true, c.close, c.timestamp, margin));
-                }
+                SignalAction::Buy => pending = Some(true),
                 SignalAction::Sell => {
-                    // Only open Short on Linear Futures (and not in Buffett Spot DCA mode)
                     if category == MarketCategory::Linear
-                        && strategy != StrategyKind::SmartValueDca
-                    {
-                        open_pos = Some((false, c.close, c.timestamp, margin));
+                        && strategy != StrategyKind::SmartValueDca {
+                        pending = Some(false);
                     }
                 }
                 SignalAction::Hold => {}
             }
         }
 
-        if capital > peak_capital {
-            peak_capital = capital;
-        }
-        let dd = ((peak_capital - capital) / peak_capital) * 100.0;
-        if dd > max_drawdown_pct {
-            max_drawdown_pct = dd;
+        if capital > peak_capital { peak_capital = capital; }
+        if peak_capital > 0.0 {
+            let dd = (peak_capital - capital) / peak_capital * 100.0;
+            if dd > max_drawdown_pct { max_drawdown_pct = dd; }
         }
         equity_curve.push((capital * 100.0).round() / 100.0);
     }
 
+    // Posisi yang masih terbuka di akhir data: ditutup paksa di close
+    // terakhir dan DILABELI, supaya tidak hilang dari statistik.
+    if let (Some((is_long, entry_price, entry_time, margin)), Some(last)) = (open_pos, candles.last()) {
+        close_trade(&mut trades, &mut capital, is_long, entry_price,
+                    entry_time, margin, last.close, last.timestamp, "Akhir data (paksa)");
+        if let Some(e) = equity_curve.last_mut() { *e = (capital * 100.0).round() / 100.0; }
+    }
+
     let total_trades = trades.len();
-    let winning_trades = trades.iter().filter(|t| t.pnl_usdt > 0.0).count();
-    let losing_trades = total_trades.saturating_sub(winning_trades);
+    let wins: Vec<&BacktestTrade> = trades.iter().filter(|t| t.pnl_usdt > 0.0).collect();
+    let losses: Vec<&BacktestTrade> = trades.iter().filter(|t| t.pnl_usdt <= 0.0).collect();
+    let gross_profit: f64 = wins.iter().map(|t| t.pnl_usdt).sum();
+    let gross_loss: f64 = losses.iter().map(|t| t.pnl_usdt).sum(); // negatif/nol
     let win_rate_pct = if total_trades > 0 {
-        (winning_trades as f64 / total_trades as f64) * 100.0
-    } else {
-        0.0
-    };
+        wins.len() as f64 / total_trades as f64 * 100.0
+    } else { 0.0 };
     let net_pnl_usdt = capital - initial_capital;
-    let total_return_pct = (net_pnl_usdt / initial_capital) * 100.0;
+    let buy_hold = match (candles.first(), candles.last()) {
+        (Some(f), Some(l)) if f.close > 0.0 => (l.close - f.close) / f.close * 100.0,
+        _ => 0.0,
+    };
 
-    let recent_trades = trades.into_iter().rev().take(20).collect();
+    // Kurva ekuitas diringkas maks ~500 titik supaya JSON tidak gemuk
+    // pada 90 hari TF 5m (25 ribu candle).
+    let equity_out: Vec<f64> = if equity_curve.len() > 500 {
+        let step = equity_curve.len() as f64 / 500.0;
+        (0..500).map(|k| equity_curve[(k as f64 * step) as usize])
+            .chain(equity_curve.last().copied()).collect()
+    } else { equity_curve };
 
+    let r2 = |v: f64| (v * 100.0).round() / 100.0;
     BacktestResult {
         symbol: symbol.to_uppercase(),
         strategy: strategy.display_name().to_string(),
@@ -548,16 +624,36 @@ pub fn run_backtest(
         interval: interval.to_string(),
         candles_tested: candles.len(),
         initial_capital,
-        final_capital: (capital * 100.0).round() / 100.0,
-        net_pnl_usdt: (net_pnl_usdt * 100.0).round() / 100.0,
-        total_return_pct: (total_return_pct * 100.0).round() / 100.0,
+        final_capital: r2(capital),
+        net_pnl_usdt: r2(net_pnl_usdt),
+        total_return_pct: if initial_capital > 0.0 { r2(net_pnl_usdt / initial_capital * 100.0) } else { 0.0 },
         total_trades,
-        winning_trades,
-        losing_trades,
-        win_rate_pct: (win_rate_pct * 100.0).round() / 100.0,
-        max_drawdown_pct: (max_drawdown_pct * 100.0).round() / 100.0,
-        equity_curve,
-        recent_trades,
+        winning_trades: wins.len(),
+        losing_trades: losses.len(),
+        win_rate_pct: r2(win_rate_pct),
+        max_drawdown_pct: r2(max_drawdown_pct),
+        profit_factor: if gross_loss < 0.0 { Some(r2(gross_profit / gross_loss.abs())) } else { None },
+        gross_profit_usdt: r2(gross_profit),
+        gross_loss_usdt: r2(gross_loss),
+        avg_win_usdt: if wins.is_empty() { 0.0 } else { r2(gross_profit / wins.len() as f64) },
+        avg_loss_usdt: if losses.is_empty() { 0.0 } else { r2(gross_loss / losses.len() as f64) },
+        expectancy_usdt: if total_trades > 0 { r2(net_pnl_usdt / total_trades as f64) } else { 0.0 },
+        best_trade_usdt: r2(trades.iter().map(|t| t.pnl_usdt).fold(f64::MIN, f64::max).max(0.0)),
+        worst_trade_usdt: r2(trades.iter().map(|t| t.pnl_usdt).fold(f64::MAX, f64::min).min(0.0)),
+        total_fees_usdt: r2(trades.iter().map(|t| t.fees_usdt).sum()),
+        total_spread_cost_usdt: r2(trades.iter().map(|t| t.spread_cost_usdt).sum()),
+        spread_pct_used: spread_pct,
+        period_start: candles.first().map(|c| c.timestamp).unwrap_or(0),
+        period_end: candles.last().map(|c| c.timestamp).unwrap_or(0),
+        buy_hold_return_pct: r2(buy_hold),
+        equity_curve: equity_out,
+        recent_trades: trades.into_iter().rev().take(100).collect(),
+        warnings: vec![
+            "Hasil masa lalu bukan jaminan masa depan. Parameter yang dipilih karena bagus di data ini (overfit) sering gagal di data baru.".into(),
+            "Slippage dan funding rate TIDAK termasuk; hasil nyata hampir selalu lebih buruk dari simulasi ini.".into(),
+            "Bila SL dan TP tersentuh di candle yang sama, diasumsikan SL kena dulu (pesimistis).".into(),
+            "Rem berita, cooldown, batas trade harian, dan batas rugi harian live TIDAK disimulasikan di sini.".into(),
+        ],
     }
 }
 
@@ -655,6 +751,41 @@ mod tests {
         // TP 0,1% dengan biaya 0,13% = rugi walau "menang".
         let bad = estimate_trade_cost(25.0, 3, 0.055, Some(0.02), 0.5, 0.1);
         assert!(bad.tp_net_est_usdt < 0.0);
+    }
+    #[test]
+    fn rsi_series_matches_calc_rsi() {
+        let closes: Vec<f64> = (0..80).map(|i| 100.0 + (i as f64 * 0.7).sin() * 5.0 + i as f64 * 0.1).collect();
+        let series = calc_rsi_series(&closes, 14);
+        assert!(series[13].is_none());
+        let last = series.last().unwrap().unwrap();
+        assert!((last - calc_rsi(&closes, 14)).abs() < 1e-9);
+    }
+    #[test]
+    fn trailing_only_tightens_after_trigger() {
+        // Long entry 100, SL awal 98. Harga baru naik 0,5% < trigger 2%: diam.
+        assert!(desired_stop_loss(true, 100.0, 100.5, 100.5, 98.0, 2.0, 2.0, 0.13).is_none());
+        // Naik ke 106: breakeven 100,13 vs trailing 106*0,98=103,88 -> trailing.
+        let d = desired_stop_loss(true, 100.0, 106.0, 106.0, 98.0, 2.0, 2.0, 0.13).unwrap();
+        assert!((d - 103.88).abs() < 1e-9);
+        // SL sekarang sudah 104 (lebih ketat): tidak boleh melonggar.
+        assert!(desired_stop_loss(true, 100.0, 106.0, 106.0, 104.0, 2.0, 2.0, 0.13).is_none());
+        // Short cermin: entry 100, turun ke 94, SL awal 102 -> 94*1,02=95,88.
+        let d = desired_stop_loss(false, 100.0, 94.0, 94.0, 102.0, 2.0, 2.0, 0.13).unwrap();
+        assert!((d - 95.88).abs() < 1e-9);
+    }
+    #[test]
+    fn backtest_charges_fees_and_spread() {
+        // Gelombang naik-turun supaya crossover terjadi; biaya harus > 0
+        // dan net = gross profit + gross loss (konsisten).
+        let closes: Vec<f64> = (0..600).map(|i| 100.0 + (i as f64 / 25.0).sin() * 8.0 + i as f64 * 0.01).collect();
+        let r = run_backtest("BTCUSDT", StrategyKind::MeanReversionRsiBb, MarketCategory::Linear,
+                             "15", &candles(&closes), 1000.0, 100.0, 3, 2.0, 4.0, 0.055, 0.02);
+        assert!(r.total_trades > 0, "harus ada trade di data gelombang");
+        assert!(r.total_fees_usdt > 0.0 && r.total_spread_cost_usdt > 0.0);
+        assert!((r.gross_profit_usdt + r.gross_loss_usdt - r.net_pnl_usdt).abs() < 0.05);
+        if r.losing_trades > 0 { assert!(r.profit_factor.is_some()); }
+        assert!(r.equity_curve.len() <= 501);
+        assert_eq!(r.warnings.len(), 4);
     }
     #[test]
     fn grid_is_bounded_and_even() {
