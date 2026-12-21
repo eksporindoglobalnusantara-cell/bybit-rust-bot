@@ -114,7 +114,7 @@
   .chip.active{color:var(--amber);border-color:rgba(240,180,41,.6);background:var(--amber-dim)}
   .chart-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
   .chart-price{font-size:28px;font-weight:800;letter-spacing:-.7px}
-  #priceCanvas{width:100%;height:300px;display:block;border-radius:12px;background:var(--panel2);margin-top:10px}
+  #priceCanvas{width:100%;height:430px;display:block;border-radius:12px;background:var(--panel2);margin-top:10px}
   #equityCanvas{width:100%;height:180px;display:block;border-radius:12px;background:var(--panel2)}
   .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:9px}
   .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:4px}
@@ -174,9 +174,9 @@
     position:fixed;bottom:0;left:0;right:0;z-index:50;
     padding:7px 8px calc(var(--bot) + 6px);
     background:rgba(9,13,19,.95);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
-    border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);
+    border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(6,1fr);
   }
-  .tab-btn{background:none;border:none;color:var(--faint);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:700;cursor:pointer;min-height:52px;border-radius:12px;padding:5px 2px}
+  .tab-btn{background:none;border:none;color:var(--faint);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:10px;font-weight:700;cursor:pointer;min-height:52px;border-radius:12px;padding:5px 2px}
   .tab-btn svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
   .tab-btn.active{color:var(--amber)}
   .toast{
@@ -187,12 +187,25 @@
   }
   @media (min-width:760px){
     .wrap{max-width:880px}
-    #priceCanvas{height:380px}
+    #priceCanvas{height:500px}
     .hero-eq{font-size:50px}
     .coins{display:grid;grid-template-columns:1fr 1fr;gap:9px}
     .coins .coin{margin-bottom:0}
-    .tab-bar{left:50%;right:auto;transform:translateX(-50%);width:520px;border:1px solid var(--line);border-bottom:none;border-radius:18px 18px 0 0}
+    .tab-bar{left:50%;right:auto;transform:translateX(-50%);width:640px;border:1px solid var(--line);border-bottom:none;border-radius:18px 18px 0 0}
   }
+  /* screener / pasar */
+  .scr-row{width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:11px 13px;margin-bottom:8px;color:var(--text);cursor:pointer;display:block}
+  .scr-row.sel{border-color:rgba(240,180,41,.65);background:rgba(240,180,41,.06)}
+  .scr-top{display:flex;align-items:center;gap:10px}
+  .scr-check{flex:0 0 auto;width:26px;height:26px;border-radius:8px;border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;color:transparent}
+  .scr-row.sel .scr-check{background:var(--amber);border-color:var(--amber);color:#1a1200}
+  .scr-sym{font-size:15px;font-weight:800}
+  .scr-sub{font-size:11.5px;color:var(--faint);margin-top:1px}
+  .scr-right{margin-left:auto;text-align:right}
+  .scr-price{font-size:15px;font-weight:800}
+  .sel-bar{position:sticky;bottom:calc(var(--bot) + 74px);z-index:40;background:#16202f;border:1px solid rgba(240,180,41,.45);border-radius:16px;padding:12px;margin-top:12px;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+  .sort-chips{display:flex;gap:7px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}
+  .sort-chips::-webkit-scrollbar{display:none}
   @media (max-width:360px){
     .hero-eq{font-size:36px}
     .params{grid-template-columns:repeat(2,1fr)}
@@ -269,7 +282,49 @@
     <div id="tempoWarn" class="callout amber" style="display:none;"></div>
   </div>
 
-  <div class="sec"><h2>Chart</h2><span id="chartTf" class="sub">—</span></div>
+  <div id="crashBanner" class="callout red" style="display:none;"></div>
+  <div class="sec"><h2>Koin dipantau</h2><button class="btn btn-ghost btn-sm" onclick="goTab('pasar')">＋ Pilih koin</button></div>
+  <div id="homeSymbols" class="chips"></div>
+  <div class="sec"><h2>Posisi terbuka</h2></div>
+  <div class="card"><div id="positionsList"><div class="note">Belum ada data.</div></div></div>
+
+  <div class="sec"><h2>Berita &amp; rem sentimen</h2><span id="newsRiskBadge" class="pill pill-hold">—</span></div>
+  <div class="card">
+    <div id="newsGate" class="note">Memuat berita…</div>
+    <div id="newsList" style="margin-top:6px;"></div>
+    <div class="callout">Sentimen ini klasifikasi kata kunci kasar dari RSS publik, bisa salah baca konteks. Fungsinya hanya <strong>rem entry</strong> saat kondisi buruk — bukan sinyal beli, bukan jaminan.</div>
+    <div id="newsFetched" class="note" style="margin-top:8px;"></div>
+  </div>
+
+  <div class="sec"><h2>Log bot</h2></div>
+  <div class="card"><div id="logsList" class="log-box"><div class="note">Belum ada log.</div></div></div>
+  <p class="note" style="text-align:center;margin:16px 8px 4px;">Saldo virtual demo, bukan uang asli. Mode live terkunci di server. Tidak ada strategi yang menjamin profit.</p>
+</section>
+
+<!-- ================= PASAR / SCREENER ================= -->
+<section id="page-pasar" class="page">
+  <div class="sec" style="margin-top:4px;"><h2>Pasar — semua koin Bybit</h2><button class="btn btn-ghost btn-sm" onclick="loadScreener(true)">↻ Refresh</button></div>
+  <input id="scrSearch" placeholder="Cari koin, contoh: PEPE, SOL, BTC…" autocomplete="off" />
+  <div class="sort-chips" id="scrSorts" style="margin-top:10px;">
+    <button class="chip active" data-sort="turnover">Volume $ terbesar</button>
+    <button class="chip" data-sort="gainers">Naik 24j</button>
+    <button class="chip" data-sort="losers">Turun 24j</button>
+    <button class="chip" data-sort="volatile">Paling liar</button>
+    <button class="chip" data-sort="spread">Spread ketat</button>
+    <button class="chip" data-sort="selected">Terpilih</button>
+  </div>
+  <div id="scrNote" class="note" style="margin:0 2px 10px;">Memuat daftar koin dari Bybit…</div>
+  <div id="scrList"></div>
+  <div class="sel-bar">
+    <div id="scrSelInfo" class="note" style="color:var(--text);font-weight:650;">Belum ada koin dipilih.</div>
+    <div class="field-note">Ketuk baris untuk memilih/membatalkan (maks 10). Koin liar + spread lebar = biaya besar; bot bisa melewatinya. Tombol “Chart” hanya melihat, tidak memilih.</div>
+    <button id="scrSaveBtn" class="btn btn-blue" style="margin-top:10px;" onclick="saveScreenerSelection()">Pakai koin terpilih untuk bot</button>
+  </div>
+</section>
+
+<!-- ================= CHART + BACKTEST ================= -->
+<section id="page-chart" class="page">
+  <div class="sec" style="margin-top:4px;"><h2>Chart</h2><span id="chartTf" class="sub">—</span></div>
   <div class="card">
     <div id="symbolChips" class="chips"></div>
     <div class="chart-head">
@@ -279,6 +334,11 @@
       </div>
       <span id="chartSignalPill" class="pill pill-hold">—</span>
     </div>
+    <div class="sort-chips" id="chartTfs" style="padding-bottom:2px;">
+      <button class="chip" data-tf="1">1m</button><button class="chip" data-tf="5">5m</button>
+      <button class="chip" data-tf="15">15m</button><button class="chip" data-tf="60">1j</button>
+      <button class="chip" data-tf="240">4j</button><button class="chip" data-tf="D">1D</button>
+    </div>
     <canvas id="priceCanvas"></canvas>
     <div class="legend">
       <span><i style="background:#f0b429"></i>EMA 9</span>
@@ -286,6 +346,8 @@
       <span><i style="background:#a855f7"></i>EMA 50</span>
       <span><i style="background:rgba(31,191,143,.8)"></i>Grid di bawah harga</span>
       <span><i style="background:rgba(240,82,79,.8)"></i>Grid di atas harga</span>
+      <span><i style="background:#38bdf8"></i>RSI 14 (panel bawah, garis 70/30)</span>
+      <span>Volume di panel tengah</span>
     </div>
     <div id="chartSignal" class="reason">Memuat chart…</div>
     <details>
@@ -299,32 +361,12 @@
   <div id="coinsList" class="coins"><div class="note">Memuat data Bybit…</div></div>
   <div id="coinsNote" class="note" style="margin:2px 2px 0;">Ketuk koin untuk melihat chart-nya. “—” artinya data belum ada, bukan nol.</div>
 
-  <div class="sec"><h2>Posisi terbuka</h2></div>
-  <div class="card"><div id="positionsList"><div class="note">Belum ada data.</div></div></div>
-
-  <div class="sec"><h2>Berita &amp; rem sentimen</h2><span id="newsRiskBadge" class="pill pill-hold">—</span></div>
-  <div class="card">
-    <div id="newsGate" class="note">Memuat berita…</div>
-    <div id="newsList" style="margin-top:6px;"></div>
-    <div class="callout">Sentimen ini klasifikasi kata kunci kasar dari RSS publik, bisa salah baca konteks. Fungsinya hanya <strong>rem entry</strong> saat kondisi buruk — bukan sinyal beli, bukan jaminan.</div>
-    <div id="newsFetched" class="note" style="margin-top:8px;"></div>
-  </div>
-
-  <div class="sec"><h2>Riwayat PnL asli</h2><span class="sub">dari Bybit</span></div>
-  <div class="card"><div id="historyBody"><div class="note">Memuat riwayat…</div></div></div>
-
-  <div class="sec"><h2>Log bot</h2></div>
-  <div class="card"><div id="logsList" class="log-box"><div class="note">Belum ada log.</div></div></div>
-  <p class="note" style="text-align:center;margin:16px 8px 4px;">Saldo virtual demo, bukan uang asli. Mode live terkunci di server. Tidak ada strategi yang menjamin profit.</p>
-</section>
-
-<!-- ================= BACKTEST ================= -->
-<section id="page-backtest" class="page">
+<  <div class="sec"><h2>Backtest historis</h2><span class="sub">data Bybit asli</span></div>
   <div class="card">
     <h3>Backtest</h3>
-    <div class="callout amber" style="margin-top:8px;"><strong>Simulasi data historis.</strong> Fee taker sudah dikurangkan di backend, tapi slippage dan kondisi nyata bisa berbeda. Hasil masa lalu bukan jaminan hasil ke depan.</div>
+    <div class="callout amber" style="margin-top:8px;"><strong>Simulasi data historis Bybit asli</strong> (diambil berhalaman sampai 90 hari). Strategi yang sama dengan live, entry di open candle sesudah sinyal, fee taker 2 sisi + estimasi spread dikurangkan. Slippage &amp; funding tidak termasuk. Hasil masa lalu bukan jaminan — parameter yang dipilih karena bagus di data ini bisa gagal di data baru (overfit).</div>
     <div class="grid2">
-      <div><label>Pair</label><input id="btSymbol" value="BTCUSDT" autocomplete="off" /></div>
+      <div><label>Pair</label><input id="btSymbol" value="BTCUSDT" list="btSymbolList" autocomplete="off" /><datalist id="btSymbolList"></datalist></div>
       <div><label>Market</label>
         <select id="btCategory"><option value="linear">Futures (USDT Perp)</option><option value="spot">Spot</option></select></div>
     </div>
@@ -347,6 +389,10 @@
       <div><label>Order ($)</label><input id="btOrder" type="number" value="100" /></div>
       <div><label>Stop loss (%)</label><input id="btSl" type="number" step="0.1" value="2.0" /></div>
       <div><label>Take profit (%)</label><input id="btTp" type="number" step="0.1" value="4.0" /></div>
+      <div><label>Rentang data historis</label>
+        <select id="btDays"><option value="7">7 hari</option><option value="30" selected>30 hari</option>
+        <option value="60">60 hari</option><option value="90">90 hari</option></select></div>
+      <div><label>Spread estimasi (%) — kosong = otomatis</label><input id="btSpread" type="number" step="0.005" min="0" placeholder="Otomatis dari ticker" /></div>
     </div>
     <button id="btRunBtn" class="btn btn-blue" style="margin-top:16px;" onclick="runBacktestUI()">Jalankan backtest</button>
     <div class="field-note">Uji scalp di sini dulu: kalau setelah fee saja sudah minus di data lalu, jangan berharap beda di demo.</div>
@@ -358,16 +404,20 @@
     <div class="stats" style="grid-template-columns:1fr 1fr;margin-top:0;">
       <div class="stat"><div class="k">Net PnL (simulasi)</div><div id="btPnl" class="v">—</div><div id="btReturn" class="s">—</div></div>
       <div class="stat"><div class="k">Modal akhir</div><div id="btFinal" class="v">—</div><div id="btTradesCount" class="s">—</div></div>
-      <div class="stat"><div class="k">Win rate</div><div id="btWinRate" class="v">—</div></div>
-      <div class="stat"><div class="k">Max drawdown</div><div id="btDrawdown" class="v neg">—</div></div>
+      <div class="stat"><div class="k">Win rate</div><div id="btWinRate" class="v">—</div><div id="btExpectancy" class="s">—</div></div>
+      <div class="stat"><div class="k">Max drawdown</div><div id="btDrawdown" class="v neg">—</div><div id="btBuyHold" class="s">—</div></div>
+      <div class="stat"><div class="k">Profit factor</div><div id="btPF" class="v">—</div><div id="btGross" class="s">—</div></div>
+      <div class="stat"><div class="k">Total biaya</div><div id="btCosts" class="v">—</div><div id="btCostsSub" class="s">—</div></div>
     </div>
     <div style="height:12px;"></div>
     <canvas id="equityCanvas"></canvas>
+    <div id="btMeta" class="note" style="margin-top:10px;"></div>
+    <div id="btWarnings"></div>
     <div class="sec" style="margin:16px 0 6px;"><h2>Trade simulasi terakhir</h2></div>
     <div id="btTrades"></div>
   </div>
-</section>
 
+</section>
 <!-- ================= TRADE MANUAL ================= -->
 <section id="page-trade" class="page">
   <div class="card">
@@ -382,6 +432,35 @@
   </div>
   <div class="sec"><h2>Posisi terbuka</h2></div>
   <div class="card"><div id="positionsList2"><div class="note">Belum ada data.</div></div></div>
+  <div class="callout amber"><strong>Grid / DCA: belum eksekusi otomatis.</strong> Yang ada baru rencana/preview level di tab Chart. Belum diuji aman menempatkan banyak order grid di demo, jadi tidak dipura-purakan jalan. Eksekusi otomatis sekarang = strategi sinyal, maks 1 posisi per simbol, SL/TP wajib.</div>
+</section>
+
+<!-- ================= RIWAYAT ala MT5 ================= -->
+<section id="page-riwayat" class="page">
+  <div class="hero" style="padding-top:2px;">
+    <div class="hero-label"><span>Total keuntungan (tertutup)</span><span>Bybit Demo</span></div>
+    <div id="histNet" class="hero-eq">—</div>
+    <div class="hero-pnl"><span id="histBalance" class="v muted" style="font-size:19px;">—</span><span class="k">Saldo / ekuitas</span></div>
+    <div class="stats">
+      <div class="stat"><div class="k">Trade tertutup</div><div id="histCount" class="v">—</div><div id="histWinLoss" class="s">—</div></div>
+      <div class="stat"><div class="k">Win rate</div><div id="histWinRate" class="v">—</div></div>
+      <div class="stat"><div class="k">Profit factor</div><div id="histPF" class="v">—</div><div id="histExpectancy" class="s">—</div></div>
+    </div>
+    <div id="histStatsNote" class="note" style="margin-top:8px;">Memuat riwayat dari Bybit…</div>
+  </div>
+  <div class="grid2" style="margin-top:12px;">
+    <div><label>Filter simbol</label><input id="histFilterSym" placeholder="Semua, contoh BTC" autocomplete="off" /></div>
+    <div><label>Rentang waktu</label>
+      <select id="histFilterRange">
+        <option value="0">Semua yang tersedia</option>
+        <option value="1">Hari ini</option>
+        <option value="7">7 hari terakhir</option>
+        <option value="30">30 hari terakhir</option>
+      </select></div>
+  </div>
+  <div class="sec"><h2>Trade tertutup</h2><button class="btn btn-ghost btn-sm" onclick="loadHistory()">↻ Refresh</button></div>
+  <div class="card"><div id="historyBody"><div class="note">Memuat riwayat…</div></div></div>
+  <p class="note" style="text-align:center;margin:14px 8px 4px;">Data asli closed-pnl Bybit Demo (maks 100 trade terakhir dari API). Bila API menolak, halaman ini bilang tidak tersedia — tidak ada angka karangan.</p>
 </section>
 
 <!-- ================= SETTINGS ================= -->
@@ -401,9 +480,10 @@
       <div><label>Market</label>
         <select id="cfgCategory"><option value="linear">Futures (USDT Perp)</option><option value="spot">Spot</option></select></div>
     </div>
-    <label>Daftar koin (pisahkan koma)</label>
-    <input id="cfgSymbols" placeholder="BTCUSDT, ETHUSDT, SOLUSDT" autocomplete="off" />
-    <div class="field-note">Untuk scalp pilih koin likuid saja (BTC/ETH/SOL) — spread koin sepi bisa lebih besar dari target TP-nya.</div>
+    <label>Koin yang dipantau bot</label>
+    <div id="cfgSymbolsChips" class="chips" style="padding-bottom:2px;"></div>
+    <button class="btn btn-ghost" onclick="goTab('pasar')">Pilih koin dari tab Pasar</button>
+    <div class="field-note">Tidak perlu ketik manual lagi: cari &amp; ketuk koin di tab Pasar (semua USDT perpetual Bybit). Untuk scalp pilih koin likuid — spread koin sepi bisa lebih besar dari target TP-nya.</div>
   </div>
 
   <div class="card">
@@ -458,7 +538,13 @@
       <div><label>Batas rugi harian (USDT)</label><input id="cfgMaxDailyLoss" type="number" /></div>
       <div><label>Cek market tiap (detik)</label><input id="cfgPollSecs" type="number" min="5" /></div>
     </div>
-    <div class="field-note">Batas rugi harian berlaku di kedua tempo. Leverage dikunci maksimal 3x di halaman ini.</div>
+    <div class="grid2">
+      <div><label>Crash-stop: BTC turun 1 jam (%) — 0 = mati</label><input id="cfgCrashStop" type="number" step="0.5" min="0" /></div>
+      <div><label>Breakeven + trailing stop</label>
+        <select id="cfgTrailing"><option value="true">Aktif — SL mengetat sesudah untung 1R</option>
+        <option value="false">Mati — SL tetap</option></select></div>
+    </div>
+    <div class="field-note">Batas rugi harian berlaku di kedua tempo. Leverage dikunci maksimal 3x. Crash-stop hanya menghentikan entry baru; trailing hanya menggeser SL jadi lebih ketat, tidak pernah melonggar.</div>
     <hr class="sep" />
     <h3 style="margin-top:14px;">Rencana grid (preview)</h3>
     <p class="note">Hanya mengatur level yang digambar di chart. Bukan order grid.</p>
@@ -510,13 +596,17 @@
 </main>
 
 <nav class="tab-bar">
-  <button class="tab-btn active" onclick="switchTab('home', this)">
-    <svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M7 15l4-5 3 3 5-7"/></svg><span>Beranda</span></button>
-  <button class="tab-btn" onclick="switchTab('backtest', this)">
-    <svg viewBox="0 0 24 24"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><span>Backtest</span></button>
-  <button class="tab-btn" onclick="switchTab('trade', this)">
+  <button class="tab-btn active" data-tab="home" onclick="switchTab('home', this)">
+    <svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg><span>Beranda</span></button>
+  <button class="tab-btn" data-tab="pasar" onclick="switchTab('pasar', this)">
+    <svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-8M22 19H2"/></svg><span>Pasar</span></button>
+  <button class="tab-btn" data-tab="chart" onclick="switchTab('chart', this)">
+    <svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M7 15l4-5 3 3 5-7"/></svg><span>Chart</span></button>
+  <button class="tab-btn" data-tab="trade" onclick="switchTab('trade', this)">
     <svg viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg><span>Trade</span></button>
-  <button class="tab-btn" onclick="switchTab('settings', this)">
+  <button class="tab-btn" data-tab="riwayat" onclick="switchTab('riwayat', this)">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg><span>Riwayat</span></button>
+  <button class="tab-btn" data-tab="settings" onclick="switchTab('settings', this)">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2"/></svg><span>Settings</span></button>
 </nav>
 
@@ -527,6 +617,7 @@ let currentConfig = null;
 let dashPassword = localStorage.getItem('bybit_bot_pass') || '';
 let statusData = null, accountData = null, marketData = null, historyData = null, chartData = null;
 let selectedSymbol = null, tempoBusy = false;
+let screenerData = null, scrSort = 'turnover', scrSelected = null, chartInterval = null;
 
 /* ---------- util ---------- */
 function el(id){ return document.getElementById(id); }
@@ -552,6 +643,14 @@ function fmtPrice(v){
 function fmtPct(v, signed, digits){
   const n = num(v); if (n === null) return '—';
   return (signed && n > 0 ? '+' : '') + n.toFixed(digits === undefined ? 2 : digits) + '%';
+}
+function fmtCompact(v){
+  const n = num(v); if (n === null) return '—';
+  const a = Math.abs(n);
+  if (a >= 1e9) return '$' + (n/1e9).toFixed(2) + ' M';
+  if (a >= 1e6) return '$' + (n/1e6).toFixed(1) + ' jt';
+  if (a >= 1e3) return '$' + (n/1e3).toFixed(1) + ' rb';
+  return fmtUsd(n);
 }
 function clsPnl(v){ const n = num(v); return n === null ? 'muted' : (n > 0 ? 'pos' : n < 0 ? 'neg' : ''); }
 function fmtInterval(iv){
@@ -599,10 +698,16 @@ function switchTab(name, btn){
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   el('page-' + name).classList.add('active');
-  btn.classList.add('active');
+  if (btn) btn.classList.add('active');
   window.scrollTo(0,0);
   if (name === 'settings') loadConfig();
-  if (name === 'home') drawPriceChart();
+  if (name === 'pasar' && !screenerData) loadScreener();
+  if (name === 'chart'){ loadChart(); }
+  if (name === 'riwayat') loadHistory();
+}
+function goTab(name){
+  const btn = document.querySelector('.tab-btn[data-tab="' + name + '"]');
+  switchTab(name, btn);
 }
 async function api(path, opts){
   opts = opts || {};
@@ -723,6 +828,13 @@ async function loadStatus(){
       const lv = levels[String(l.level || '').toUpperCase()] ? String(l.level).toUpperCase() : 'INFO';
       return '<div class="log-line log-' + lv + '"><span class="log-time">[' + esc(l.timestamp) + ']</span>' + esc(l.message) + '</div>';
     }).join('') || '<div class="note">Belum ada log.</div>';
+    const cb = el('crashBanner');
+    const cs = d.crash_stop || {};
+    if (cs.active){
+      cb.style.display = 'block';
+      cb.textContent = '⛔ Crash-stop aktif: BTC ' + fmtPct(cs.btc_1h_change_pct, true)
+        + ' dalam 1 jam (batas −' + cs.threshold_pct + '%). Entry baru berhenti; posisi lama tetap dijaga SL/TP.';
+    } else { cb.style.display = 'none'; }
     renderTempo(); renderCoins();
   } catch (e) { console.error(e); }
 }
@@ -814,8 +926,10 @@ async function loadMarket(){
 }
 function renderChips(){
   const items = (marketData && marketData.items) || [];
-  el('symbolChips').innerHTML = items.map(i =>
+  const html = items.map(i =>
     '<button class="chip' + (i.symbol === selectedSymbol ? ' active' : '') + '" data-symbol="' + esc(i.symbol) + '">' + esc(i.symbol) + '</button>').join('');
+  el('symbolChips').innerHTML = html || '<span class="note">Belum ada koin — pilih di tab Pasar.</span>';
+  el('homeSymbols').innerHTML = html || '<span class="note">Belum ada koin — pilih di tab Pasar.</span>';
 }
 function renderCoins(){
   const items = (marketData && marketData.items) || [];
@@ -872,10 +986,16 @@ async function selectSymbol(symbol){
 async function loadChart(){
   if (!selectedSymbol) return;
   try {
-    chartData = await api('/api/chart?symbol=' + encodeURIComponent(selectedSymbol));
+    const iv = chartInterval || '';
+    chartData = await api('/api/chart?symbol=' + encodeURIComponent(selectedSymbol)
+      + (iv ? '&interval=' + encodeURIComponent(iv) : ''));
     el('chartTitle').textContent = chartData.symbol || selectedSymbol;
     el('chartTf').textContent = 'TF ' + fmtInterval(chartData.interval)
+      + (chartData.bot_interval && chartData.interval !== chartData.bot_interval
+          ? ' · bot jalan di TF ' + fmtInterval(chartData.bot_interval) : '')
       + (activeTempo() ? ' · ' + activeTempo() : '');
+    document.querySelectorAll('#chartTfs .chip').forEach(b =>
+      b.classList.toggle('active', b.dataset.tf === String(chartData.interval)));
     const candles = chartData.candles || [];
     const last = candles.length ? candles[candles.length-1].close : (chartData.signal || {}).price;
     el('chartPrice').textContent = num(last) === null ? '—' : '$' + fmtPrice(last);
@@ -889,6 +1009,13 @@ async function loadChart(){
   }
 }
 function renderChartSignal(){
+  if (chartData && chartData.signal === null){
+    const pill0 = el('chartSignalPill');
+    pill0.textContent = 'LIHAT SAJA'; pill0.className = 'pill pill-hold';
+    el('chartSignal').textContent = 'Timeframe chart ini beda dari timeframe bot (TF '
+      + fmtInterval(chartData.bot_interval) + '), jadi tidak ada sinyal bot di sini — ini hanya untuk melihat.';
+    return;
+  }
   const sig = (chartData && chartData.signal) || {};
   const act = String(sig.action || '').toUpperCase();
   const pill = el('chartSignalPill');
@@ -932,7 +1059,7 @@ function setupCanvas(canvas){
 }
 function drawPriceChart(){
   const canvas = el('priceCanvas');
-  if (!canvas || !el('page-home').classList.contains('active')) return;
+  if (!canvas || !el('page-chart').classList.contains('active')) return;
   const s = setupCanvas(canvas), ctx = s.ctx, w = s.w, h = s.h;
   ctx.clearRect(0,0,w,h);
   const candles = ((chartData && chartData.candles) || []).filter(c => num(c.close) !== null);
@@ -948,8 +1075,9 @@ function drawPriceChart(){
   levels.forEach(v => { lo = Math.min(lo, v); hi = Math.max(hi, v); });
   const pad = (hi - lo || hi*0.01 || 1) * 0.06; lo -= pad; hi += pad;
 
-  const axisW = w < 480 ? 64 : 78, top = 10, volH = 34, bottom = 20;
-  const plotW = w - axisW - 6, plotH = h - top - bottom - volH;
+  const axisW = w < 480 ? 64 : 78, top = 10, bottom = 20;
+  const volH = Math.round(h * 0.11), rsiH = Math.round(h * 0.20), gap = 8;
+  const plotW = w - axisW - 6, plotH = h - top - bottom - volH - rsiH - gap * 2;
   const y = v => top + (hi - v)/(hi - lo) * plotH;
   const stepX = plotW / candles.length;
   const x = i => 4 + stepX*(i + 0.5);
@@ -968,9 +1096,11 @@ function drawPriceChart(){
     ctx.beginPath(); ctx.moveTo(0,y(v)); ctx.lineTo(plotW+4,y(v)); ctx.stroke();
     ctx.setLineDash([]);
   });
-  // volume
+  // volume (panel tengah)
   const maxVol = Math.max.apply(null, candles.map(c => num(c.volume) || 0).concat([1]));
-  const volBase = h - bottom;
+  const volBase = top + plotH + gap + volH;
+  ctx.fillStyle = '#5d6d82'; ctx.textAlign = 'left';
+  ctx.fillText('Vol', 4, top + plotH + gap + 9);
   candles.forEach((c,i) => {
     const vh = (num(c.volume) || 0)/maxVol * (volH - 6);
     ctx.fillStyle = Number(c.close) >= Number(c.open) ? 'rgba(31,191,143,.35)' : 'rgba(240,82,79,.35)';
@@ -1008,11 +1138,108 @@ function drawPriceChart(){
     ctx.fillStyle = '#22304a'; ctx.fillRect(plotW+6, y(last)-9, axisW-8, 18);
     ctx.fillStyle = '#eef3f8'; ctx.fillText(fmtPrice(last), plotW+9, y(last));
   }
+  // RSI 14 (panel bawah, 0-100, garis 70/30)
+  const rsiTop = top + plotH + gap + volH + gap;
+  const ry = v => rsiTop + (100 - v) / 100 * rsiH;
+  ctx.strokeStyle = 'rgba(139,155,176,.14)'; ctx.lineWidth = 1;
+  [70, 50, 30].forEach(v => {
+    ctx.beginPath(); ctx.moveTo(0, ry(v)); ctx.lineTo(plotW + 4, ry(v)); ctx.stroke();
+    ctx.fillStyle = '#5d6d82'; ctx.textAlign = 'left';
+    ctx.fillText(String(v), plotW + 9, ry(v));
+  });
+  const rsiArr = (chartData && chartData.rsi14) || [];
+  const rOff = candles.length - rsiArr.length;
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.6; ctx.beginPath();
+  let rStarted = false, lastRsi = null;
+  rsiArr.forEach((v, i) => {
+    const n = num(v), ci = i + rOff;
+    if (n === null || ci < 0 || ci >= candles.length){ rStarted = false; return; }
+    lastRsi = n;
+    if (!rStarted){ ctx.moveTo(x(ci), ry(n)); rStarted = true; } else ctx.lineTo(x(ci), ry(n));
+  });
+  ctx.stroke();
+  ctx.fillStyle = '#38bdf8'; ctx.textAlign = 'left';
+  ctx.fillText('RSI 14' + (lastRsi === null ? '' : ' · ' + lastRsi.toFixed(1)), 4, rsiTop + 9);
   ctx.fillStyle = '#5d6d82'; ctx.textBaseline = 'alphabetic';
   ctx.fillText(fmtTime(candles[0].timestamp), 4, h-4);
   ctx.textAlign = 'right';
   ctx.fillText(fmtTime(candles[candles.length-1].timestamp), plotW+4, h-4);
   ctx.textAlign = 'left';
+}
+
+/* ---------- pasar / screener ---------- */
+async function loadScreener(force){
+  if (screenerData && !force){ renderScreener(); return; }
+  el('scrNote').textContent = 'Memuat daftar koin dari Bybit…';
+  try {
+    screenerData = await api('/api/screener');
+    if (!scrSelected) scrSelected = new Set(screenerData.selected || []);
+    const dl = el('btSymbolList');
+    if (dl) dl.innerHTML = (screenerData.items || []).slice(0, 400)
+      .map(i => '<option value="' + esc(i.symbol) + '">').join('');
+    renderScreener();
+  } catch (e) {
+    el('scrNote').textContent = 'Gagal memuat screener: ' + e.message;
+    el('scrList').innerHTML = '';
+  }
+}
+function scrSorted(items){
+  const arr = items.slice();
+  const by = {
+    turnover: (a,b) => (num(b.turnover_24h)||0) - (num(a.turnover_24h)||0),
+    gainers: (a,b) => (num(b.change_24h_pct)||0) - (num(a.change_24h_pct)||0),
+    losers: (a,b) => (num(a.change_24h_pct)||0) - (num(b.change_24h_pct)||0),
+    volatile: (a,b) => (num(b.range_24h_pct)||0) - (num(a.range_24h_pct)||0),
+    spread: (a,b) => (num(a.spread_pct) === null ? 9e9 : a.spread_pct)
+                   - (num(b.spread_pct) === null ? 9e9 : b.spread_pct),
+    selected: (a,b) => ((scrSelected && scrSelected.has(b.symbol)) ? 1 : 0)
+                     - ((scrSelected && scrSelected.has(a.symbol)) ? 1 : 0)
+                     || (num(b.turnover_24h)||0) - (num(a.turnover_24h)||0)
+  };
+  return arr.sort(by[scrSort] || by.turnover);
+}
+function renderScreener(){
+  if (!screenerData) return;
+  if (!scrSelected) scrSelected = new Set(screenerData.selected || []);
+  const q = el('scrSearch').value.trim().toUpperCase();
+  let items = screenerData.items || [];
+  if (q) items = items.filter(i => i.symbol.includes(q));
+  items = scrSorted(items);
+  const shown = items.slice(0, 150);
+  el('scrNote').textContent = (screenerData.note || '')
+    + ' Menampilkan ' + shown.length + ' dari ' + items.length + ' koin'
+    + (q ? ' yang cocok dengan “' + q + '”' : '') + '.';
+  el('scrList').innerHTML = shown.map(i => {
+    const sel = scrSelected.has(i.symbol);
+    return '<div class="scr-row' + (sel ? ' sel' : '') + '" data-scr="' + esc(i.symbol) + '">'
+      + '<div class="scr-top"><span class="scr-check">✓</span>'
+      + '<span><span class="scr-sym">' + esc(i.symbol) + '</span>'
+      + '<div class="scr-sub">Vol 24j ' + esc(fmtCompact(i.turnover_24h))
+      + ' · rentang ' + esc(fmtPct(i.range_24h_pct, false, 1))
+      + ' · spread ' + (num(i.spread_pct) === null ? '—' : esc(fmtPct(i.spread_pct, false, 3)))
+      + ' · funding ' + esc(fmtPct(i.funding_rate_pct, true, 3)) + '</div></span>'
+      + '<span class="scr-right"><span class="scr-price">$' + esc(fmtPrice(i.last_price)) + '</span><br>'
+      + '<span class="' + clsPnl(i.change_24h_pct) + '" style="font-weight:700;font-size:12.5px;">'
+      + esc(fmtPct(i.change_24h_pct, true)) + ' 24j</span></span></div>'
+      + '<button class="btn btn-ghost btn-sm scr-chart-btn" data-symbol="' + esc(i.symbol)
+      + '" style="margin-top:9px;">Lihat chart</button></div>';
+  }).join('') || '<div class="note">Tidak ada koin yang cocok.</div>';
+  const sel = Array.from(scrSelected);
+  el('scrSelInfo').textContent = sel.length
+    ? sel.length + ' koin dipilih: ' + sel.join(', ')
+    : 'Belum ada koin dipilih.';
+  el('scrSaveBtn').disabled = sel.length === 0;
+}
+async function saveScreenerSelection(){
+  const sel = Array.from(scrSelected || []);
+  if (!sel.length){ showToast('Pilih minimal satu koin dulu.', true); return; }
+  try {
+    await api('/api/config', {method:'POST', body: JSON.stringify({symbols: sel})});
+    showToast('Bot sekarang memantau: ' + sel.join(', '));
+    selectedSymbol = sel[0];
+    await refreshAll();
+    goTab('chart');
+  } catch (e) { showToast(e.message, true); }
 }
 
 /* ---------- berita ---------- */
@@ -1061,28 +1288,65 @@ async function loadHistory(){
 }
 function renderHistory(){
   const box = el('historyBody');
+  const st = (historyData && historyData.stats) || null;
   if (!historyData || !historyData.available){
-    box.innerHTML = '<div class="note">' + esc((historyData && historyData.message) || 'Riwayat trade tidak tersedia.') + '</div>';
+    el('histNet').textContent = '—';
+    el('histBalance').textContent = '—';
+    el('histCount').textContent = '—'; el('histWinLoss').textContent = '—';
+    el('histWinRate').textContent = '—'; el('histPF').textContent = '—';
+    el('histExpectancy').textContent = '—';
+    el('histStatsNote').textContent = (historyData && historyData.message)
+      || 'Riwayat tidak tersedia dari API Bybit.';
+    box.innerHTML = '<div class="note">Tidak tersedia — bukan nol, datanya memang tidak diberikan API.</div>';
     return;
   }
   const items = historyData.items || [];
+  if (st){
+    const net = el('histNet');
+    net.textContent = fmtUsd(st.net_pnl, true);
+    net.className = 'hero-eq ' + clsPnl(st.net_pnl);
+    el('histBalance').textContent = num(st.balance) === null ? '—' : fmtUsd(st.balance);
+    el('histCount').textContent = st.total_trades;
+    el('histWinLoss').textContent = st.winning_trades + ' menang · ' + st.losing_trades + ' kalah';
+    el('histWinRate').textContent = num(st.win_rate_pct) === null ? '—' : fmtPct(st.win_rate_pct, false, 1);
+    el('histPF').textContent = num(st.profit_factor) === null
+      ? (st.losing_trades === 0 && st.winning_trades > 0 ? '∞ (belum ada kalah)' : '—')
+      : Number(st.profit_factor).toFixed(2);
+    el('histExpectancy').textContent = st.total_trades
+      ? 'rata-rata ' + fmtUsd(st.net_pnl / st.total_trades, true) + '/trade' : '—';
+    el('histStatsNote').textContent = (st.note || '')
+      + ' Profit kotor ' + fmtUsd(st.gross_profit, true) + ', rugi kotor ' + fmtUsd(st.gross_loss, true)
+      + ', terbaik ' + fmtUsd(st.best_trade, true) + ', terburuk ' + fmtUsd(st.worst_trade, true) + '.';
+  }
   if (!items.length){
     box.innerHTML = '<div class="note">Belum ada trade tertutup yang tercatat di Bybit Demo. PnL asli masih kosong — bukan nol, memang belum ada.</div>';
     return;
   }
-  const total = items.reduce((a,t) => a + (num(t.closed_pnl) || 0), 0);
-  box.innerHTML = '<div class="item-top" style="margin-bottom:6px;"><span class="note">' + items.length + ' trade tertutup</span>'
-    + '<span class="pnl-big ' + clsPnl(total) + '">' + esc(fmtUsd(total, true)) + '</span></div>'
-    + items.slice(0, 25).map(t =>
-      '<div class="item"><div class="item-top"><div style="flex:1;min-width:0;">'
-      + '<div class="sym" style="font-size:14.5px;">' + esc(t.symbol) + ' <span class="muted" style="font-size:12px;font-weight:650;">' + esc(t.side || '') + '</span></div>'
+  const q = el('histFilterSym').value.trim().toUpperCase();
+  const days = parseInt(el('histFilterRange').value, 10) || 0;
+  const cutoff = days ? Date.now() - days * 86400000 : 0;
+  const filtered = items.filter(t =>
+    (!q || String(t.symbol).includes(q))
+    && (!cutoff || (num(t.updated_time) || 0) >= cutoff));
+  const fNet = filtered.reduce((a,t) => a + (num(t.closed_pnl) || 0), 0);
+  box.innerHTML = '<div class="item-top" style="margin-bottom:6px;"><span class="note">'
+    + filtered.length + ' trade' + (filtered.length !== items.length ? ' (filter aktif)' : '') + '</span>'
+    + '<span class="pnl-big ' + clsPnl(fNet) + '">' + esc(fmtUsd(fNet, true)) + '</span></div>'
+    + (filtered.map(t => {
+      // side di closed-pnl Bybit = sisi order penutup; posisi asal
+      // kebalikannya. Tampilkan apa adanya dengan label jujur.
+      const buy = String(t.side) === 'Buy';
+      return '<div class="item"><div class="item-top"><div style="flex:1;min-width:0;">'
+      + '<div class="sym" style="font-size:15px;">' + esc(t.symbol)
+      + ' <span class="pill ' + (buy ? 'pill-buy' : 'pill-sell') + '">' + (buy ? 'BUY' : 'SELL') + '</span>'
+      + ' <span class="muted" style="font-size:12px;font-weight:650;">ukuran ' + esc(t.qty) + '</span></div>'
       + '<div class="reason" style="margin-top:3px;">'
       + (num(t.entry_price) === null ? '—' : '$' + esc(fmtPrice(t.entry_price))) + ' → '
       + (num(t.exit_price) === null ? '—' : '$' + esc(fmtPrice(t.exit_price)))
-      + (t.qty === null || t.qty === undefined ? '' : ' · qty ' + esc(t.qty))
       + ' · ' + esc(fmtTime(t.updated_time || t.created_time)) + '</div></div>'
-      + '<div class="pnl-big ' + clsPnl(t.closed_pnl) + '">' + esc(fmtUsd(t.closed_pnl, true)) + '</div></div></div>').join('')
-    + (historyData.message ? '<div class="note" style="margin-top:8px;">' + esc(historyData.message) + '</div>' : '');
+      + '<div class="pnl-big ' + clsPnl(t.closed_pnl) + '">' + esc(fmtUsd(t.closed_pnl, true)) + '</div></div></div>';
+    }).join('') || '<div class="note">Tidak ada trade yang cocok dengan filter.</div>')
+    + '<div class="note" style="margin-top:8px;">BUY/SELL di sini sisi order penutup dari Bybit (posisi asalnya kebalikannya). Profit sudah bersih menurut Bybit.</div>';
 }
 
 /* ---------- settings ---------- */
@@ -1106,7 +1370,12 @@ async function loadConfig(){
     el('cfgCategory').value = c.category || 'linear';
     el('cfgInterval').value = c.interval || '15';
     el('cfgStrategy').value = c.strategy || 'trend_ema';
-    el('cfgSymbols').value = (c.symbols || []).join(', ');
+    el('cfgSymbolsChips').innerHTML = (c.symbols || []).map(x =>
+      '<span class="chip active">' + esc(x) + '</span>').join('')
+      || '<span class="note">Belum ada koin dipilih.</span>';
+    if (!scrSelected) scrSelected = new Set(c.symbols || []);
+    setVal('cfgCrashStop', c.crash_stop_pct === undefined ? 3 : c.crash_stop_pct);
+    el('cfgTrailing').value = c.trailing_enabled === false ? 'false' : 'true';
     setVal('cfgOrderUsdt', c.order_usdt);
     setVal('cfgPositionSizePct', c.position_size_pct);
     el('cfgLeverage').value = clampLeverage(c.leverage);
@@ -1173,7 +1442,7 @@ async function saveSettings(){
     category: el('cfgCategory').value,
     interval: el('cfgInterval').value,
     strategy: el('cfgStrategy').value,
-    symbols: el('cfgSymbols').value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean),
+    symbols: (currentConfig && currentConfig.symbols) || Array.from(scrSelected || []),
     order_usdt: f('cfgOrderUsdt'),
     position_size_pct: f('cfgPositionSizePct'),
     leverage: clampLeverage(el('cfgLeverage').value),
@@ -1195,6 +1464,8 @@ async function saveSettings(){
     scalp_position_size_pct: clamp(f('cfgScalpSizePct'), 1, 15),
     taker_fee_pct: f('cfgTakerFee'),
     max_spread_pct: f('cfgMaxSpread'),
+    crash_stop_pct: f('cfgCrashStop'),
+    trailing_enabled: el('cfgTrailing').value === 'true',
     telegram_chat_id: el('cfgTgChat').value.trim() || null
   };
   // Secret kosong = TIDAK dikirim sama sekali, supaya yang lama tidak tertimpa.
@@ -1261,7 +1532,8 @@ async function runBacktestUI(){
     category: el('btCategory').value,
     strategy: el('btStrategy').value,
     interval: el('btInterval').value,
-    candles: 500,
+    days: parseInt(el('btDays').value, 10) || 30,
+    spread_pct: el('btSpread').value === '' ? null : parseFloat(el('btSpread').value),
     initial_capital: parseFloat(el('btCapital').value),
     order_usdt: parseFloat(el('btOrder').value),
     leverage: clampLeverage(el('btLev').value),
@@ -1270,7 +1542,7 @@ async function runBacktestUI(){
   };
   el('btLev').value = payload.leverage;
   const btn = el('btRunBtn');
-  btn.disabled = true; btn.textContent = 'Menghitung…';
+  btn.disabled = true; btn.textContent = 'Mengambil data historis & menghitung…';
   try {
     const d = await api('/api/backtest', {method:'POST', body: JSON.stringify(payload)});
     const r = d.result || {};
@@ -1288,13 +1560,35 @@ async function runBacktestUI(){
       : r.total_trades + ' trade · ' + (r.winning_trades ?? '—') + ' menang, ' + (r.losing_trades ?? '—') + ' kalah';
     el('btWinRate').textContent = num(r.win_rate_pct) === null ? '—' : fmtPct(r.win_rate_pct);
     el('btDrawdown').textContent = num(r.max_drawdown_pct) === null ? '—' : '−' + Math.abs(Number(r.max_drawdown_pct)).toFixed(2) + '%';
+    el('btExpectancy').textContent = num(r.expectancy_usdt) === null ? '—'
+      : 'rata-rata ' + fmtUsd(r.expectancy_usdt, true) + '/trade';
+    el('btBuyHold').textContent = num(r.buy_hold_return_pct) === null ? '—'
+      : 'beli & tahan saja: ' + fmtPct(r.buy_hold_return_pct, true);
+    el('btPF').textContent = num(r.profit_factor) === null
+      ? (r.losing_trades === 0 && r.winning_trades > 0 ? '∞' : '—')
+      : Number(r.profit_factor).toFixed(2);
+    el('btGross').textContent = 'kotor ' + fmtUsd(r.gross_profit_usdt, true)
+      + ' / ' + fmtUsd(r.gross_loss_usdt, true);
+    const totCost = (num(r.total_fees_usdt) || 0) + (num(r.total_spread_cost_usdt) || 0);
+    el('btCosts').textContent = fmtUsd(totCost);
+    el('btCostsSub').textContent = 'fee ' + fmtUsd(r.total_fees_usdt)
+      + ' + spread ' + fmtUsd(r.total_spread_cost_usdt)
+      + ' (' + fmtPct(r.spread_pct_used, false, 3) + ')';
+    const meta = d.meta || {};
+    el('btMeta').textContent = 'Periode ' + fmtTime(r.period_start) + ' s.d. ' + fmtTime(r.period_end)
+      + (meta.note ? ' · ' + meta.note : '')
+      + (d.spread_source ? ' · Spread: ' + d.spread_source + '.' : '');
+    el('btWarnings').innerHTML = (r.warnings || []).map(w =>
+      '<div class="callout amber">⚠ ' + esc(w) + '</div>').join('');
     drawEquityCurve(r.equity_curve, r.initial_capital);
     el('btTrades').innerHTML = (r.recent_trades || []).map(t =>
       '<div class="item"><div class="item-top"><div style="flex:1;min-width:0;">'
       + '<span class="pill ' + (String(t.side) === 'LONG' ? 'pill-buy' : 'pill-sell') + '">' + esc(t.side) + '</span>'
       + ' <span class="muted" style="font-size:12px;">' + esc(t.exit_reason || '') + '</span>'
       + '<div class="reason" style="margin-top:4px;">$' + esc(fmtPrice(t.entry_price)) + ' → $' + esc(fmtPrice(t.exit_price))
-      + (t.entry_time ? ' · ' + esc(fmtTime(t.entry_time)) : '') + '</div></div>'
+      + (t.entry_time ? ' · ' + esc(fmtTime(t.entry_time)) : '')
+      + (num(t.fees_usdt) === null ? '' : ' · biaya ' + esc(fmtUsd((t.fees_usdt||0)+(t.spread_cost_usdt||0))))
+      + '</div></div>'
       + '<div class="pnl-big ' + clsPnl(t.pnl_usdt) + '">' + esc(fmtUsd(t.pnl_usdt, true))
       + (num(t.pnl_pct) === null ? '' : '<div style="font-size:11.5px;font-weight:650;">' + esc(fmtPct(t.pnl_pct, true)) + '</div>')
       + '</div></div></div>').join('')
@@ -1332,6 +1626,37 @@ function drawEquityCurve(points, baseline){
 
 /* ---------- event & refresh ---------- */
 document.addEventListener('click', e => {
+  const scrChart = e.target.closest('.scr-chart-btn');
+  if (scrChart){
+    selectedSymbol = scrChart.dataset.symbol;
+    el('btSymbol').value = selectedSymbol;
+    goTab('chart');
+    return;
+  }
+  const scrRow = e.target.closest('.scr-row');
+  if (scrRow){
+    const sym = scrRow.dataset.scr;
+    if (!scrSelected) scrSelected = new Set();
+    if (scrSelected.has(sym)) scrSelected.delete(sym);
+    else if (scrSelected.size >= 10){ showToast('Maksimal 10 koin dipantau.', true); return; }
+    else scrSelected.add(sym);
+    renderScreener();
+    return;
+  }
+  const sortBtn = e.target.closest('#scrSorts .chip');
+  if (sortBtn){
+    scrSort = sortBtn.dataset.sort;
+    document.querySelectorAll('#scrSorts .chip').forEach(b =>
+      b.classList.toggle('active', b === sortBtn));
+    renderScreener();
+    return;
+  }
+  const tfBtn = e.target.closest('#chartTfs .chip');
+  if (tfBtn){
+    chartInterval = tfBtn.dataset.tf;
+    loadChart();
+    return;
+  }
   const close = e.target.closest('.close-pos-btn');
   if (close){ closePos(close.dataset.symbol, close.dataset.side, close.dataset.size); return; }
   const chip = e.target.closest('#symbolChips .chip');
@@ -1339,12 +1664,20 @@ document.addEventListener('click', e => {
   const coin = e.target.closest('.coin');
   if (coin){
     selectSymbol(coin.dataset.symbol);
-    el('priceCanvas').scrollIntoView({behavior:'smooth', block:'center'});
+    window.scrollTo({top:0, behavior:'smooth'});
+  }
+  const homeChip = e.target.closest('#homeSymbols .chip');
+  if (homeChip){
+    selectedSymbol = homeChip.dataset.symbol;
+    goTab('chart');
   }
 });
 ['cfgTakerFee','cfgMaxSpread','cfgScalpTp','cfgScalpSl'].forEach(id => {
   el(id).addEventListener('input', renderScalpCost);
 });
+el('scrSearch').addEventListener('input', renderScreener);
+el('histFilterSym').addEventListener('input', renderHistory);
+el('histFilterRange').addEventListener('change', renderHistory);
 let resizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
@@ -1359,7 +1692,7 @@ refreshAll();
 setInterval(async () => {
   if (document.hidden) return;
   await Promise.all([loadStatus(), loadAccount(), loadMarket()]);
-  await loadChart();
+  if (el('page-chart').classList.contains('active')) await loadChart();
 }, 20000);
 setInterval(() => { if (!document.hidden){ loadHistory(); loadNews(); } }, 90000);
 </script>
