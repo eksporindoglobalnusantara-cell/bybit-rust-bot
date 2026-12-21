@@ -84,6 +84,20 @@ pub struct BotConfig {
     pub max_capital_usdt: f64,
     #[serde(default = "default_max_daily_loss")]
     pub max_daily_loss_usdt: f64,
+    /// V2 risk rules: ukuran posisi = % dari modal yang dialokasikan
+    /// (max_capital_usdt), bukan % ekuitas demo yang besarnya tidak realistis.
+    #[serde(default = "default_position_size_pct")]
+    pub position_size_pct: f64,
+    /// Jeda minimum per simbol sesudah order/penutupan apa pun.
+    #[serde(default = "default_cooldown_minutes")]
+    pub cooldown_minutes: u64,
+    #[serde(default = "default_max_trades_per_day")]
+    pub max_trades_per_day: usize,
+    #[serde(default = "default_grid_levels")]
+    pub grid_levels: usize,
+    /// Lebar total rentang grid dalam % (± setengahnya dari harga tengah).
+    #[serde(default = "default_grid_range_pct")]
+    pub grid_range_pct: f64,
     /// API Keys per mode
     #[serde(default)]
     pub demo_api_key: String,
@@ -114,6 +128,19 @@ fn default_max_capital() -> f64 {
 fn default_max_daily_loss() -> f64 {
     25.0
 }
+fn default_position_size_pct() -> f64 { 10.0 }
+fn default_cooldown_minutes() -> u64 { 60 }
+fn default_max_trades_per_day() -> usize { 4 }
+fn default_grid_levels() -> usize { 20 }
+fn default_grid_range_pct() -> f64 { 10.0 }
+
+/// Live terkunci kecuali operator server sengaja memasang ALLOW_LIVE_TRADING=true.
+/// Dashboard saja tidak cukup untuk membuka uang asli.
+pub fn live_locked() -> bool {
+    !std::env::var("ALLOW_LIVE_TRADING")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false)
+}
 
 impl Default for BotConfig {
     fn default() -> Self {
@@ -131,10 +158,15 @@ impl Default for BotConfig {
             leverage: 3,
             stop_loss_pct: 2.0,
             take_profit_pct: 4.0,
-            max_open_positions: 3,
+            max_open_positions: 2,
             poll_interval_secs: 30,
             max_capital_usdt: default_max_capital(),
             max_daily_loss_usdt: default_max_daily_loss(),
+            position_size_pct: default_position_size_pct(),
+            cooldown_minutes: default_cooldown_minutes(),
+            max_trades_per_day: default_max_trades_per_day(),
+            grid_levels: default_grid_levels(),
+            grid_range_pct: default_grid_range_pct(),
             demo_api_key: String::new(),
             demo_api_secret: String::new(),
             testnet_api_key: String::new(),
@@ -195,6 +227,7 @@ impl BotConfig {
                 cfg.telegram_chat_id = chat.trim().to_string();
             }
         }
+        cfg.sanitize();
         cfg
     }
 
@@ -202,6 +235,27 @@ impl BotConfig {
         let json = serde_json::to_string_pretty(self)?;
         std::fs::write(CONFIG_FILE, json)?;
         Ok(())
+    }
+
+    pub fn sanitize(&mut self) {
+        self.leverage = self.leverage.clamp(1, 3);
+        self.max_open_positions = self.max_open_positions.clamp(1, 3);
+        self.position_size_pct = self.position_size_pct.clamp(1.0, 25.0);
+        self.cooldown_minutes = self.cooldown_minutes.clamp(15, 1440);
+        self.max_trades_per_day = self.max_trades_per_day.clamp(1, 10);
+        self.grid_levels = self.grid_levels.clamp(4, 60);
+        self.grid_range_pct = self.grid_range_pct.clamp(2.0, 40.0);
+        self.stop_loss_pct = self.stop_loss_pct.clamp(0.2, 10.0);
+        self.take_profit_pct = self.take_profit_pct.clamp(0.2, 30.0);
+        if live_locked() && self.mode == TradingMode::Live {
+            self.mode = TradingMode::Demo;
+        }
+    }
+
+    /// Margin per posisi dari % modal alokasi, tidak pernah melebihi modal itu.
+    pub fn effective_order_usdt(&self) -> f64 {
+        (self.max_capital_usdt * self.position_size_pct / 100.0)
+            .clamp(5.0, self.max_capital_usdt.max(5.0))
     }
 
     pub fn active_credentials(&self) -> (&str, &str) {
@@ -236,6 +290,13 @@ impl BotConfig {
             poll_interval_secs: self.poll_interval_secs,
             max_capital_usdt: self.max_capital_usdt,
             max_daily_loss_usdt: self.max_daily_loss_usdt,
+            position_size_pct: self.position_size_pct,
+            cooldown_minutes: self.cooldown_minutes,
+            max_trades_per_day: self.max_trades_per_day,
+            grid_levels: self.grid_levels,
+            grid_range_pct: self.grid_range_pct,
+            effective_order_usdt: self.effective_order_usdt(),
+            live_locked: live_locked(),
             has_demo_keys: !self.demo_api_key.trim().is_empty()
                 && !self.demo_api_secret.trim().is_empty(),
             has_testnet_keys: !self.testnet_api_key.trim().is_empty()
@@ -278,6 +339,13 @@ pub struct PublicBotConfig {
     pub poll_interval_secs: u64,
     pub max_capital_usdt: f64,
     pub max_daily_loss_usdt: f64,
+    pub position_size_pct: f64,
+    pub cooldown_minutes: u64,
+    pub max_trades_per_day: usize,
+    pub grid_levels: usize,
+    pub grid_range_pct: f64,
+    pub effective_order_usdt: f64,
+    pub live_locked: bool,
     pub has_demo_keys: bool,
     pub has_testnet_keys: bool,
     pub has_live_keys: bool,
@@ -304,6 +372,11 @@ pub struct UpdateConfigRequest {
     pub poll_interval_secs: Option<u64>,
     pub max_capital_usdt: Option<f64>,
     pub max_daily_loss_usdt: Option<f64>,
+    pub position_size_pct: Option<f64>,
+    pub cooldown_minutes: Option<u64>,
+    pub max_trades_per_day: Option<usize>,
+    pub grid_levels: Option<usize>,
+    pub grid_range_pct: Option<f64>,
     pub demo_api_key: Option<String>,
     pub demo_api_secret: Option<String>,
     pub testnet_api_key: Option<String>,

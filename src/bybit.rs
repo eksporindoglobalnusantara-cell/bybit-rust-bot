@@ -62,6 +62,18 @@ pub struct PositionInfo {
     pub stop_loss: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ClosedTrade {
+    pub symbol: String,
+    pub side: String,
+    pub qty: f64,
+    pub entry_price: f64,
+    pub exit_price: f64,
+    pub closed_pnl: f64,
+    pub created_time: i64,
+    pub updated_time: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct InstrumentPrecision {
     pub qty_step: f64,
@@ -389,7 +401,7 @@ impl BybitClient {
     }
 
     pub async fn set_leverage(&self, symbol: &str, leverage: u32) -> Result<()> {
-        let lev = leverage.clamp(1, 50).to_string();
+        let lev = leverage.clamp(1, 3).to_string();
         let payload = json!({
             "category": "linear",
             "symbol": symbol.to_uppercase(),
@@ -445,8 +457,10 @@ impl BybitClient {
             payload["marketUnit"] = json!("quoteCoin");
         }
 
-        // Attach TP/SL for Linear Futures (and Spot TP/SL supported on Unified).
-        if stop_loss_pct > 0.0 && take_profit_pct > 0.0 && category == MarketCategory::Linear {
+        if category == MarketCategory::Linear && (stop_loss_pct <= 0.0 || take_profit_pct <= 0.0) {
+            return Err(anyhow!("Order ditolak: stop loss dan take profit wajib terpasang."));
+        }
+        if category == MarketCategory::Linear {
             let (tp_price, sl_price) = if side.eq_ignore_ascii_case("Buy") {
                 (
                     current_price * (1.0 + take_profit_pct / 100.0),
@@ -468,6 +482,43 @@ impl BybitClient {
         }
 
         self.post_signed("/v5/order/create", payload).await
+    }
+
+    /// Riwayat PnL tertutup ASLI dari Bybit. Demo kadang menolak endpoint
+    /// ini; pemanggil wajib menampilkan "tidak tersedia", bukan angka karangan.
+    pub async fn get_closed_pnl(&self, limit: usize) -> Result<Vec<ClosedTrade>> {
+        let query = format!("category=linear&limit={}", limit.min(100));
+        let result = self.get_signed("/v5/position/closed-pnl", &query).await?;
+        Ok(result["list"].as_array().map(|arr| arr.iter().map(|t| ClosedTrade {
+            symbol: t["symbol"].as_str().unwrap_or("").into(),
+            side: t["side"].as_str().unwrap_or("").into(),
+            qty: parse_f64(&t["qty"]),
+            entry_price: parse_f64(&t["avgEntryPrice"]),
+            exit_price: parse_f64(&t["avgExitPrice"]),
+            closed_pnl: parse_f64(&t["closedPnl"]),
+            created_time: t["createdTime"].as_str().and_then(|v| v.parse().ok()).unwrap_or(0),
+            updated_time: t["updatedTime"].as_str().and_then(|v| v.parse().ok()).unwrap_or(0),
+        }).collect()).unwrap_or_default())
+    }
+
+    /// Pasang ulang SL/TP pada posisi yang ketahuan telanjang.
+    pub async fn set_trading_stop(&self, symbol: &str, side: &str, entry: f64,
+                                  sl_pct: f64, tp_pct: f64) -> Result<Value> {
+        let prec = self.get_instrument_precision(MarketCategory::Linear, symbol).await?;
+        let (tp, sl) = if side.eq_ignore_ascii_case("Buy") {
+            (entry * (1.0 + tp_pct / 100.0), entry * (1.0 - sl_pct / 100.0))
+        } else {
+            (entry * (1.0 - tp_pct / 100.0), entry * (1.0 + sl_pct / 100.0))
+        };
+        let payload = json!({
+            "category": "linear",
+            "symbol": symbol.to_uppercase(),
+            "takeProfit": format_step(floor_to_step(tp, prec.tick_size), prec.tick_size),
+            "stopLoss": format_step(floor_to_step(sl, prec.tick_size), prec.tick_size),
+            "tpslMode": "Full",
+            "positionIdx": 0,
+        });
+        self.post_signed("/v5/position/trading-stop", payload).await
     }
 
     pub async fn close_linear_position(

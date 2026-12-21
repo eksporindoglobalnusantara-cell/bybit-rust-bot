@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -8,7 +8,8 @@ use tokio::sync::RwLock;
 
 use crate::bybit::BybitClient;
 use crate::config::{BotConfig, MarketCategory, StrategyKind};
-use crate::strategies::{evaluate_strategy, SignalAction};
+use crate::news::{fetch_news, NewsGate};
+use crate::strategies::{evaluate_live, SignalAction};
 
 const MAX_LOGS: usize = 120;
 const KILL_SWITCH_FILE: &str = "STOP";
@@ -26,6 +27,11 @@ pub struct AppState {
     pub daily_loss_tripped: AtomicBool,
     pub logs: RwLock<VecDeque<LogEntry>>,
     pub started_at: DateTime<Utc>,
+    /// Cooldown per simbol + anti entry ganda pada candle yang sama.
+    pub last_action: RwLock<HashMap<String, DateTime<Utc>>>,
+    pub acted_candle: RwLock<HashMap<String, (i64, String)>>,
+    pub day_trades: RwLock<(String, usize)>,
+    pub news_cache: RwLock<Option<(DateTime<Utc>, NewsGate)>>,
     pub local_ip: String,
     pub port: u16,
     http: reqwest::Client,
@@ -39,6 +45,10 @@ impl AppState {
             daily_loss_tripped: AtomicBool::new(false),
             logs: RwLock::new(VecDeque::with_capacity(MAX_LOGS)),
             started_at: Utc::now(),
+            last_action: RwLock::new(HashMap::new()),
+            acted_candle: RwLock::new(HashMap::new()),
+            day_trades: RwLock::new((String::new(), 0)),
+            news_cache: RwLock::new(None),
             local_ip,
             port,
             http: reqwest::Client::builder()
@@ -77,6 +87,41 @@ impl AppState {
             "text": format!("🦀 Bybit Rust Bot\n{}", message),
         });
         let _ = self.http.post(&url).json(&body).send().await;
+    }
+
+    pub async fn news_gate(&self) -> NewsGate {
+        if let Some((at, gate)) = self.news_cache.read().await.as_ref() {
+            if (Utc::now() - *at).num_minutes() < 15 {
+                return gate.clone();
+            }
+        }
+        let gate = fetch_news(&self.http).await;
+        *self.news_cache.write().await = Some((Utc::now(), gate.clone()));
+        gate
+    }
+
+    pub async fn trades_today(&self) -> usize {
+        let today = Utc::now().format("%Y-%m-%d").to_string();
+        let mut d = self.day_trades.write().await;
+        if d.0 != today { *d = (today, 0); }
+        d.1
+    }
+
+    async fn mark_trade(&self, symbol: &str, candle: i64, action: &str) {
+        self.last_action.write().await.insert(symbol.to_uppercase(), Utc::now());
+        self.acted_candle.write().await
+            .insert(symbol.to_uppercase(), (candle, action.to_string()));
+        let today = Utc::now().format("%Y-%m-%d").to_string();
+        let mut d = self.day_trades.write().await;
+        if d.0 != today { *d = (today, 0); }
+        d.1 += 1;
+    }
+
+    async fn cooldown_ok(&self, symbol: &str, minutes: u64) -> bool {
+        match self.last_action.read().await.get(&symbol.to_uppercase()) {
+            Some(at) => (Utc::now() - *at).num_minutes() >= minutes as i64,
+            None => true,
+        }
     }
 
     pub async fn build_client(&self) -> (BybitClient, BotConfig) {
@@ -127,223 +172,136 @@ pub fn spawn_bot_loop(state: Arc<AppState>) {
 
 async fn run_scan_cycle(state: &Arc<AppState>) {
     let (client, cfg) = state.build_client().await;
-
     if !cfg.has_active_credentials() {
-        state
-            .push_log(
-                "WARN",
-                format!(
-                    "Mode {} aktif, tapi API Key belum diisi. Masuk ke tab Settings untuk mengisi API Key.",
-                    cfg.mode.label()
-                ),
-            )
-            .await;
+        state.push_log("WARN", format!(
+            "Mode {} aktif, tapi API Key belum diisi. Buka tab Settings.", cfg.mode.label())).await;
+        return;
+    }
+    if cfg.category == MarketCategory::Spot {
+        state.push_log("WARN",
+            "Auto-trading Spot belum dinyalakan: TP/SL spot Bybit belum terverifikasi. Grid/DCA tampil sebagai rencana demo di dashboard.").await;
+        state.running.store(false, Ordering::Relaxed);
         return;
     }
 
     let open_positions = match client.get_positions(cfg.category).await {
         Ok(p) => p,
-        Err(e) => {
-            state
-                .push_log("ERROR", format!("Gagal baca posisi Bybit: {}", e))
-                .await;
-            return;
-        }
+        Err(e) => { state.push_log("ERROR", format!("Gagal baca posisi Bybit: {}", e)).await; return; }
     };
 
-    // Hard safety guard #1: Daily Loss Limit (unrealized PnL check)
-    let total_upl: f64 = open_positions.iter().map(|p| p.unrealised_pnl).sum();
-    if cfg.max_daily_loss_usdt > 0.0 && total_upl <= -cfg.max_daily_loss_usdt {
-        if !state.daily_loss_tripped.swap(true, Ordering::Relaxed) {
-            let msg = format!(
-                "AUTO-STOP ENTRY: Rugi berjalan (${:.2}) menyentuh batas Max Daily Loss (${:.2}). Entri baru diblokir!",
-                total_upl, cfg.max_daily_loss_usdt
-            );
-            state.push_log("WARN", &msg).await;
-            state.notify_telegram(&msg).await;
+    // Posisi telanjang (SL/TP kosong) langsung dipasangi.
+    for pos in &open_positions {
+        if pos.stop_loss.trim().is_empty() || pos.stop_loss == "0"
+            || pos.take_profit.trim().is_empty() || pos.take_profit == "0" {
+            match client.set_trading_stop(&pos.symbol, &pos.side, pos.avg_price,
+                                          cfg.stop_loss_pct, cfg.take_profit_pct).await {
+                Ok(_) => state.push_log("WARN", format!(
+                    "{} ketahuan tanpa SL/TP lengkap — sudah dipasangi SL {:.2}% / TP {:.2}%.",
+                    pos.symbol, cfg.stop_loss_pct, cfg.take_profit_pct)).await,
+                Err(e) => state.push_log("ERROR", format!(
+                    "Gagal memasang SL/TP {}: {}", pos.symbol, e)).await,
+            }
         }
-    } else if total_upl > -cfg.max_daily_loss_usdt * 0.5 {
-        state.daily_loss_tripped.store(false, Ordering::Relaxed);
     }
 
-    // Hard safety guard #2: Max Capital Limit
-    let est_used_capital = open_positions.len() as f64 * cfg.order_usdt;
-    let capital_available = est_used_capital + cfg.order_usdt <= cfg.max_capital_usdt + 1e-6;
-    let entries_blocked = state.daily_loss_tripped.load(Ordering::Relaxed) || !capital_available;
+    // Batas rugi harian: realized hari ini (bila API memberi) + berjalan.
+    let midnight = Utc::now().date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis();
+    let realized_today = client.get_closed_pnl(50).await
+        .map(|v| v.iter().filter(|t| t.updated_time >= midnight).map(|t| t.closed_pnl).sum::<f64>())
+        .unwrap_or(0.0);
+    let total_upl: f64 = open_positions.iter().map(|p| p.unrealised_pnl).sum();
+    let day_pnl = realized_today + total_upl;
+    if cfg.max_daily_loss_usdt > 0.0 && day_pnl <= -cfg.max_daily_loss_usdt {
+        state.daily_loss_tripped.store(true, Ordering::Relaxed);
+        state.running.store(false, Ordering::Relaxed);
+        let msg = format!(
+            "AUTO-STOP: PnL hari ini ${:.2} menyentuh batas rugi ${:.2}. Bot berhenti; posisi terbuka tetap dijaga SL/TP-nya.",
+            day_pnl, cfg.max_daily_loss_usdt);
+        state.push_log("ERROR", &msg).await;
+        state.notify_telegram(&msg).await;
+        return;
+    }
+    state.daily_loss_tripped.store(false, Ordering::Relaxed);
+
+    let gate = state.news_gate().await;
+    let (longs_allowed, size_factor) = gate.entry_policy();
+    let size = (cfg.effective_order_usdt() * size_factor).max(5.0);
+    let mut positions_now = open_positions.len();
 
     for symbol in &cfg.symbols {
         let candles = match client.get_klines(cfg.category, symbol, &cfg.interval, 120).await {
             Ok(c) => c,
-            Err(e) => {
-                state
-                    .push_log("ERROR", format!("Gagal ambil candle {}: {}", symbol, e))
-                    .await;
-                continue;
-            }
+            Err(e) => { state.push_log("ERROR", format!("Gagal ambil candle {}: {}", symbol, e)).await; continue; }
         };
+        // Hanya candle TERTUTUP. HOLD = tidak ada entry, titik.
+        let sig = evaluate_live(cfg.strategy, cfg.category, &candles);
+        if sig.action == SignalAction::Hold { continue; }
+        let action_name = if sig.action == SignalAction::Buy { "BUY" } else { "SELL" };
 
-        let sig = evaluate_strategy(cfg.strategy, cfg.category, &candles);
+        // Satu aksi per candle per simbol, walau loop jalan tiap 30 detik.
+        if state.acted_candle.read().await.get(&symbol.to_uppercase())
+            == Some(&(sig.candle_time, action_name.to_string())) { continue; }
+        if !state.cooldown_ok(symbol, cfg.cooldown_minutes).await {
+            state.push_log("INFO", format!(
+                "{} {} dilewati: cooldown {} menit belum habis.", symbol, action_name, cfg.cooldown_minutes)).await;
+            continue;
+        }
 
-        match sig.action {
-            SignalAction::Hold => {}
-            SignalAction::Buy => {
-                if entries_blocked {
-                    state
-                        .push_log(
-                            "WARN",
-                            format!("{} sinyal BUY diblokir oleh batas keamanan (Max Capital / Daily Loss).", symbol),
-                        )
-                        .await;
-                    continue;
-                }
+        let existing = open_positions.iter().find(|p| p.symbol.eq_ignore_ascii_case(symbol));
 
-                let already_open = open_positions
-                    .iter()
-                    .any(|p| p.symbol.eq_ignore_ascii_case(symbol));
-
-                if already_open {
-                    continue;
-                }
-
-                if cfg.category == MarketCategory::Linear
-                    && open_positions.len() >= cfg.max_open_positions
-                {
-                    state
-                        .push_log(
-                            "WARN",
-                            format!(
-                                "{} sinyal BUY dilewati (batas maks {} posisi tercapai)",
-                                symbol, cfg.max_open_positions
-                            ),
-                        )
-                        .await;
-                    continue;
-                }
-
-                let trade_msg = format!(
-                    "[{}] BUY {} @ ${:.2} (${:.0}) — {}",
-                    cfg.mode.label(),
-                    symbol,
-                    sig.price,
-                    cfg.order_usdt,
-                    sig.reason
-                );
-                state.push_log("TRADE", &trade_msg).await;
-
-                match client
-                    .place_market_order(
-                        cfg.category,
-                        symbol,
-                        "Buy",
-                        cfg.order_usdt,
-                        sig.price,
-                        cfg.stop_loss_pct,
-                        cfg.take_profit_pct,
-                        cfg.leverage,
-                    )
-                    .await
-                {
-                    Ok(res) => {
-                        let oid = res["orderId"].as_str().unwrap_or("-");
-                        let ok_msg = format!("Order BUY {} sukses! ID: {}", symbol, oid);
-                        state.push_log("SUCCESS", &ok_msg).await;
-                        state.notify_telegram(&format!("{}\n{}", trade_msg, ok_msg)).await;
+        // Sinyal berlawanan hanya MENUTUP, tidak pernah langsung membalik posisi.
+        if let Some(pos) = existing {
+            let opposite = (pos.side == "Buy" && sig.action == SignalAction::Sell)
+                || (pos.side != "Buy" && sig.action == SignalAction::Buy);
+            if opposite {
+                let msg = format!("[{}] Tutup {} {} @ ${:.2} — alasan: {}",
+                    cfg.mode.label(), if pos.side == "Buy" { "LONG" } else { "SHORT" },
+                    symbol, sig.price, sig.reason);
+                state.push_log("TRADE", &msg).await;
+                match client.close_linear_position(symbol, &pos.side, pos.size).await {
+                    Ok(_) => {
+                        state.mark_trade(symbol, sig.candle_time, action_name).await;
+                        state.push_log("SUCCESS", format!(
+                            "Posisi {} ditutup. Cooldown {} menit sebelum entry lagi.",
+                            symbol, cfg.cooldown_minutes)).await;
+                        state.notify_telegram(&msg).await;
                     }
-                    Err(e) => {
-                        state
-                            .push_log("ERROR", format!("Order BUY {} gagal: {}", symbol, e))
-                            .await;
-                    }
+                    Err(e) => state.push_log("ERROR", format!("Gagal tutup {}: {}", symbol, e)).await,
                 }
             }
-            SignalAction::Sell => {
-                if cfg.category == MarketCategory::Linear {
-                    if let Some(pos) = open_positions
-                        .iter()
-                        .find(|p| p.symbol.eq_ignore_ascii_case(symbol) && p.side == "Buy")
-                    {
-                        let close_msg = format!(
-                            "[{}] Tutup LONG {} @ ${:.2} ({})",
-                            cfg.mode.label(),
-                            symbol,
-                            sig.price,
-                            sig.reason
-                        );
-                        state.push_log("TRADE", &close_msg).await;
-                        match client.close_linear_position(symbol, &pos.side, pos.size).await {
-                            Ok(_) => {
-                                state
-                                    .push_log("SUCCESS", format!("Posisi LONG {} ditutup.", symbol))
-                                    .await;
-                                state.notify_telegram(&close_msg).await;
-                            }
-                            Err(e) => {
-                                state
-                                    .push_log("ERROR", format!("Gagal tutup LONG {}: {}", symbol, e))
-                                    .await;
-                            }
-                        }
-                        continue;
-                    }
+            continue; // maks 1 posisi per simbol
+        }
 
-                    if cfg.strategy == StrategyKind::SmartValueDca || entries_blocked {
-                        continue;
-                    }
+        if positions_now >= cfg.max_open_positions { continue; }
+        if state.trades_today().await >= cfg.max_trades_per_day {
+            state.push_log("INFO", format!(
+                "Batas {} trade/hari tercapai, entry baru berhenti sampai besok.", cfg.max_trades_per_day)).await;
+            return;
+        }
+        if cfg.strategy == StrategyKind::SmartValueDca && sig.action == SignalAction::Sell { continue; }
+        if sig.action == SignalAction::Buy && !longs_allowed {
+            state.push_log("WARN", format!(
+                "{} LONG diblokir rem berita ({}): {}", symbol, gate.risk_level, gate.gate_note)).await;
+            continue;
+        }
 
-                    let already_open = open_positions
-                        .iter()
-                        .any(|p| p.symbol.eq_ignore_ascii_case(symbol));
-                    if already_open || open_positions.len() >= cfg.max_open_positions {
-                        continue;
-                    }
-
-                    let trade_msg = format!(
-                        "[{}] SHORT {} @ ${:.2} (${:.0}) — {}",
-                        cfg.mode.label(),
-                        symbol,
-                        sig.price,
-                        cfg.order_usdt,
-                        sig.reason
-                    );
-                    state.push_log("TRADE", &trade_msg).await;
-
-                    match client
-                        .place_market_order(
-                            cfg.category,
-                            symbol,
-                            "Sell",
-                            cfg.order_usdt,
-                            sig.price,
-                            cfg.stop_loss_pct,
-                            cfg.take_profit_pct,
-                            cfg.leverage,
-                        )
-                        .await
-                    {
-                        Ok(res) => {
-                            let oid = res["orderId"].as_str().unwrap_or("-");
-                            let ok_msg = format!("Order SHORT {} sukses! ID: {}", symbol, oid);
-                            state.push_log("SUCCESS", &ok_msg).await;
-                            state.notify_telegram(&format!("{}\n{}", trade_msg, ok_msg)).await;
-                        }
-                        Err(e) => {
-                            state
-                                .push_log("ERROR", format!("Order SHORT {} gagal: {}", symbol, e))
-                                .await;
-                        }
-                    }
-                } else {
-                    state
-                        .push_log(
-                            "INFO",
-                            format!(
-                                "[SPOT] Sinyal SELL {} @ ${:.2} ({})",
-                                symbol, sig.price, sig.reason
-                            ),
-                        )
-                        .await;
-                }
+        let side = if sig.action == SignalAction::Buy { "Buy" } else { "Sell" };
+        let msg = format!(
+            "[{}] {} {} @ ${:.2} | margin ${:.2} ({:.1}% modal x{:.1} berita {}) | SL {:.2}% TP {:.2}% | alasan: {}",
+            cfg.mode.label(), if side == "Buy" { "LONG" } else { "SHORT" }, symbol, sig.price,
+            size, cfg.position_size_pct, size_factor, gate.risk_level,
+            cfg.stop_loss_pct, cfg.take_profit_pct, sig.reason);
+        state.push_log("TRADE", &msg).await;
+        match client.place_market_order(cfg.category, symbol, side, size, sig.price,
+                                        cfg.stop_loss_pct, cfg.take_profit_pct, cfg.leverage).await {
+            Ok(res) => {
+                state.mark_trade(symbol, sig.candle_time, action_name).await;
+                positions_now += 1;
+                let oid = res["orderId"].as_str().unwrap_or("-");
+                state.push_log("SUCCESS", format!("Order {} {} sukses, SL/TP terpasang. ID: {}", side, symbol, oid)).await;
+                state.notify_telegram(&msg).await;
             }
+            Err(e) => state.push_log("ERROR", format!("Order {} {} gagal: {}", side, symbol, e)).await,
         }
     }
 }

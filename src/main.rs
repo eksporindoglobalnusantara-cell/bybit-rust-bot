@@ -1,10 +1,11 @@
 mod bybit;
 mod config;
 mod engine;
+mod news;
 mod strategies;
 
 use axum::{
-    extract::{Request, State},
+    extract::{Query, Request, State},
     http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -19,9 +20,9 @@ use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 
-use crate::config::{BotConfig, MarketCategory, StrategyKind, UpdateConfigRequest};
+use crate::config::{live_locked, BotConfig, MarketCategory, StrategyKind, TradingMode, UpdateConfigRequest};
 use crate::engine::{spawn_bot_loop, AppState};
-use crate::strategies::{evaluate_strategy, run_backtest};
+use crate::strategies::{build_grid_plan, calc_ema, evaluate_live, run_backtest};
 
 type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
@@ -115,6 +116,9 @@ async fn main() {
         .route("/bot/stop", post(stop_bot))
         .route("/account", get(get_account))
         .route("/market", get(get_market))
+        .route("/chart", get(get_chart))
+        .route("/history", get(get_history))
+        .route("/news", get(get_news))
         .route("/backtest", post(post_backtest))
         .route("/order/manual", post(post_manual_order))
         .route("/position/close", post(post_close_position))
@@ -170,6 +174,10 @@ async fn get_status(State(state): State<Arc<AppState>>) -> ApiResult {
         "local_url": format!("http://{}:{}", state.local_ip, state.port),
         "uptime_secs": (chrono::Utc::now() - state.started_at).num_seconds(),
         "logs": *logs,
+        "trades_today": state.trades_today().await,
+        "max_trades_per_day": cfg.max_trades_per_day,
+        "cooldown_minutes": cfg.cooldown_minutes,
+        "live_locked": live_locked(),
     })))
 }
 
@@ -187,6 +195,10 @@ async fn update_config(
 ) -> ApiResult {
     let mut cfg = state.config.write().await;
 
+    if req.mode == Some(TradingMode::Live) && live_locked() {
+        return Err(api_err(StatusCode::FORBIDDEN,
+            "Mode LIVE terkunci di server. Bot ini demo; membuka uang asli butuh ALLOW_LIVE_TRADING=true di server, bukan dari dashboard."));
+    }
     if let Some(mode) = req.mode {
         if mode != cfg.mode {
             state.running.store(false, Ordering::Relaxed);
@@ -216,7 +228,7 @@ async fn update_config(
         cfg.order_usdt = order_usdt.max(5.0);
     }
     if let Some(lev) = req.leverage {
-        cfg.leverage = lev.clamp(1, 50);
+        cfg.leverage = lev.clamp(1, 3);
     }
     if let Some(sl) = req.stop_loss_pct {
         cfg.stop_loss_pct = sl.clamp(0.2, 50.0);
@@ -225,7 +237,7 @@ async fn update_config(
         cfg.take_profit_pct = tp.clamp(0.2, 200.0);
     }
     if let Some(max_pos) = req.max_open_positions {
-        cfg.max_open_positions = max_pos.clamp(1, 20);
+        cfg.max_open_positions = max_pos.clamp(1, 3);
     }
     if let Some(poll) = req.poll_interval_secs {
         cfg.poll_interval_secs = poll.clamp(10, 3600);
@@ -236,6 +248,12 @@ async fn update_config(
     if let Some(max_loss) = req.max_daily_loss_usdt {
         cfg.max_daily_loss_usdt = max_loss.max(1.0);
     }
+    if let Some(v) = req.position_size_pct { cfg.position_size_pct = v; }
+    if let Some(v) = req.cooldown_minutes { cfg.cooldown_minutes = v; }
+    if let Some(v) = req.max_trades_per_day { cfg.max_trades_per_day = v; }
+    if let Some(v) = req.grid_levels { cfg.grid_levels = v; }
+    if let Some(v) = req.grid_range_pct { cfg.grid_range_pct = v; }
+    cfg.sanitize();
     if let Some(k) = req.demo_api_key {
         if !k.trim().is_empty() {
             cfg.demo_api_key = k.trim().to_string();
@@ -398,7 +416,7 @@ async fn get_market(State(state): State<Arc<AppState>>) -> ApiResult {
         let candles = client.get_klines(cfg.category, sym, &cfg.interval, 120).await;
 
         if let (Ok(t), Ok(c)) = (ticker, candles) {
-            let sig = evaluate_strategy(cfg.strategy, cfg.category, &c);
+            let sig = evaluate_live(cfg.strategy, cfg.category, &c);
             rows.push(MarketRow {
                 symbol: t.symbol,
                 price: t.last_price,
@@ -451,7 +469,7 @@ async fn post_backtest(
         &candles,
         req.initial_capital.unwrap_or(1000.0).max(10.0),
         req.order_usdt.unwrap_or(cfg.order_usdt).max(5.0),
-        req.leverage.unwrap_or(cfg.leverage).clamp(1, 50),
+        req.leverage.unwrap_or(cfg.leverage).clamp(1, 3),
         req.stop_loss_pct.unwrap_or(cfg.stop_loss_pct).clamp(0.2, 50.0),
         req.take_profit_pct.unwrap_or(cfg.take_profit_pct).clamp(0.2, 200.0),
     );
@@ -479,7 +497,11 @@ async fn post_manual_order(
         .await
         .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
 
-    let amount = req.order_usdt.unwrap_or(cfg.order_usdt).max(5.0);
+    if cfg.mode == TradingMode::Live && live_locked() {
+        return Err(api_err(StatusCode::FORBIDDEN, "Mode LIVE terkunci di server."));
+    }
+    let amount = req.order_usdt.unwrap_or(cfg.effective_order_usdt())
+        .clamp(5.0, cfg.max_capital_usdt.max(5.0));
 
     let res = client
         .place_market_order(
@@ -531,4 +553,59 @@ async fn post_close_position(
     state.notify_telegram(&msg).await;
 
     Ok(Json(json!({ "ok": true, "order": res })))
+}
+
+#[derive(Deserialize)]
+struct SymbolQuery { symbol: Option<String> }
+
+async fn get_chart(State(state): State<Arc<AppState>>, Query(q): Query<SymbolQuery>) -> ApiResult {
+    let (client, cfg) = state.build_client().await;
+    let symbol = q.symbol.unwrap_or_else(|| cfg.symbols.first().cloned().unwrap_or_else(|| "BTCUSDT".into()))
+        .trim().to_uppercase();
+    let candles = client.get_klines(cfg.category, &symbol, &cfg.interval, 120).await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("Gagal ambil candle {}: {}", symbol, e)))?;
+    let closes: Vec<f64> = candles.iter().map(|c| c.close).collect();
+    let price = closes.last().copied().unwrap_or(0.0);
+    Ok(Json(json!({
+        "ok": true, "symbol": symbol, "interval": cfg.interval,
+        "candles": candles,
+        "ema9": calc_ema(&closes, 9), "ema21": calc_ema(&closes, 21), "ema50": calc_ema(&closes, 50),
+        "grid": build_grid_plan(&symbol, price, cfg.max_capital_usdt, cfg.grid_levels, cfg.grid_range_pct),
+        "signal": evaluate_live(cfg.strategy, cfg.category, &candles),
+    })))
+}
+
+async fn get_news(State(state): State<Arc<AppState>>) -> ApiResult {
+    let gate = state.news_gate().await;
+    let mut v = serde_json::to_value(&gate).unwrap_or_else(|_| json!({}));
+    v["ok"] = json!(true);
+    Ok(Json(v))
+}
+
+async fn get_history(State(state): State<Arc<AppState>>) -> ApiResult {
+    let (client, cfg) = state.build_client().await;
+    if !cfg.has_active_credentials() {
+        return Ok(Json(json!({"ok": true, "available": false,
+            "message": "API key demo belum terhubung, riwayat tidak tersedia.", "items": [], "summary": []})));
+    }
+    match client.get_closed_pnl(100).await {
+        Ok(items) => {
+            let mut by: std::collections::BTreeMap<String, (f64, usize, i64, i64)> = Default::default();
+            for t in &items {
+                let e = by.entry(t.symbol.clone()).or_insert((0.0, 0, t.updated_time, t.updated_time));
+                e.0 += t.closed_pnl; e.1 += 1;
+                e.2 = e.2.min(t.updated_time); e.3 = e.3.max(t.updated_time);
+            }
+            let summary: Vec<Value> = by.into_iter().map(|(symbol, (pnl, n, first, last))| {
+                let days = (((last - first) as f64) / 86_400_000.0).max(1.0);
+                json!({"symbol": symbol, "realized_pnl": pnl, "transactions": n,
+                       "avg_daily_pnl": pnl / days, "days": days})
+            }).collect();
+            Ok(Json(json!({"ok": true, "available": true,
+                "message": "Riwayat PnL tertutup asli dari Bybit.", "items": items, "summary": summary})))
+        }
+        Err(e) => Ok(Json(json!({"ok": true, "available": false,
+            "message": format!("Riwayat PnL tidak tersedia dari API demo: {}", e),
+            "items": [], "summary": []}))),
+    }
 }

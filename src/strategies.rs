@@ -19,6 +19,8 @@ pub struct StrategySignal {
     pub ema_fast: f64,
     pub ema_slow: f64,
     pub price: f64,
+    /// Timestamp candle TERTUTUP yang menghasilkan sinyal ini.
+    pub candle_time: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,12 +128,25 @@ pub fn calc_bollinger(values: &[f64], period: usize, mult: f64) -> (f64, f64, f6
     (mean, mean + mult * std_dev, mean - mult * std_dev)
 }
 
-/// Evaluate strategy on chronological candle slice.
+/// Sinyal LIVE: candle terakhir Bybit masih berjalan, jadi dibuang.
+/// Inilah bug V1: crossover di tengah candle bisa muncul lalu hilang,
+/// bot sempat LONG lalu layar menampilkan HOLD bearish.
+pub fn evaluate_live(
+    strategy: StrategyKind,
+    category: MarketCategory,
+    candles: &[Candle],
+) -> StrategySignal {
+    let closed = if candles.len() > 1 { &candles[..candles.len() - 1] } else { candles };
+    evaluate_strategy(strategy, category, closed)
+}
+
+/// Evaluate strategy on chronological CLOSED candle slice.
 pub fn evaluate_strategy(
     strategy: StrategyKind,
     category: MarketCategory,
     candles: &[Candle],
 ) -> StrategySignal {
+    let candle_time = candles.last().map(|c| c.timestamp).unwrap_or(0);
     if candles.len() < 55 {
         let price = candles.last().map(|c| c.close).unwrap_or(0.0);
         return StrategySignal {
@@ -141,6 +156,7 @@ pub fn evaluate_strategy(
             ema_fast: price,
             ema_slow: price,
             price,
+            candle_time,
         };
     }
 
@@ -164,37 +180,40 @@ pub fn evaluate_strategy(
                 StrategySignal {
                     action: SignalAction::Buy,
                     reason: format!(
-                        "Value Diskon {:.2}% di bawah SMA100 & RSI {:.1} (oversold)",
+                        "Value Diskon {:.2}% di bawah SMA100 & RSI {:.2} (oversold)",
                         discount_pct, rsi
                     ),
                     rsi,
                     ema_fast: ema9[last],
                     ema_slow: sma_long,
                     price,
+                    candle_time,
                 }
             } else if rsi > 72.0 && price > sma_long * 1.03 {
                 StrategySignal {
                     action: SignalAction::Sell,
                     reason: format!(
-                        "Overvalued: harga +{:.2}% di atas SMA100 & RSI {:.1} (take profit)",
+                        "Overvalued: harga +{:.2}% di atas SMA100 & RSI {:.2} (take profit)",
                         -discount_pct, rsi
                     ),
                     rsi,
                     ema_fast: ema9[last],
                     ema_slow: sma_long,
                     price,
+                    candle_time,
                 }
             } else {
                 StrategySignal {
                     action: SignalAction::Hold,
                     reason: format!(
-                        "Menunggu harga diskon (RSI {:.1}, selisih SMA100: {:.2}%)",
+                        "Menunggu harga diskon (RSI {:.2}, selisih SMA100: {:.2}%)",
                         rsi, -discount_pct
                     ),
                     rsi,
                     ema_fast: ema9[last],
                     ema_slow: sma_long,
                     price,
+                    candle_time,
                 }
             }
         }
@@ -207,19 +226,20 @@ pub fn evaluate_strategy(
                 StrategySignal {
                     action: SignalAction::Buy,
                     reason: format!(
-                        "Golden Cross EMA9 > EMA21 di atas tren EMA50 (RSI {:.1})",
+                        "Golden Cross EMA9 > EMA21 di atas tren EMA50 (RSI {:.2})",
                         rsi
                     ),
                     rsi,
                     ema_fast: ema9[last],
                     ema_slow: ema21[last],
                     price,
+                    candle_time,
                 }
             } else if bearish_cross && price < ema50[last] && rsi > 30.0 {
                 let reason = if category == MarketCategory::Spot {
-                    format!("Death Cross EMA9 < EMA21 — sinyal jual Spot (RSI {:.1})", rsi)
+                    format!("Death Cross EMA9 < EMA21 — sinyal jual Spot (RSI {:.2})", rsi)
                 } else {
-                    format!("Death Cross EMA9 < EMA21 — sinyal Short Futures (RSI {:.1})", rsi)
+                    format!("Death Cross EMA9 < EMA21 — sinyal Short Futures (RSI {:.2})", rsi)
                 };
                 StrategySignal {
                     action: SignalAction::Sell,
@@ -228,6 +248,7 @@ pub fn evaluate_strategy(
                     ema_fast: ema9[last],
                     ema_slow: ema21[last],
                     price,
+                    candle_time,
                 }
             } else {
                 let trend = if ema9[last] > ema21[last] {
@@ -237,11 +258,12 @@ pub fn evaluate_strategy(
                 };
                 StrategySignal {
                     action: SignalAction::Hold,
-                    reason: format!("Tren {} stabil (RSI {:.1}), tunggu crossover", trend, rsi),
+                    reason: format!("Tren {} stabil (RSI {:.2}), tunggu crossover", trend, rsi),
                     rsi,
                     ema_fast: ema9[last],
                     ema_slow: ema21[last],
                     price,
+                    candle_time,
                 }
             }
         }
@@ -252,37 +274,40 @@ pub fn evaluate_strategy(
                 StrategySignal {
                     action: SignalAction::Buy,
                     reason: format!(
-                        "Harga menyentuh Lower BB ({:.2}) & RSI {:.1} oversold",
+                        "Harga menyentuh Lower BB ({:.2}) & RSI {:.2} oversold",
                         bb_lower, rsi
                     ),
                     rsi,
                     ema_fast: bb_lower,
                     ema_slow: bb_mid,
                     price,
+                    candle_time,
                 }
             } else if price >= bb_upper && rsi > 66.0 {
                 StrategySignal {
                     action: SignalAction::Sell,
                     reason: format!(
-                        "Harga menyentuh Upper BB ({:.2}) & RSI {:.1} overbought",
+                        "Harga menyentuh Upper BB ({:.2}) & RSI {:.2} overbought",
                         bb_upper, rsi
                     ),
                     rsi,
                     ema_fast: bb_upper,
                     ema_slow: bb_mid,
                     price,
+                    candle_time,
                 }
             } else {
                 StrategySignal {
                     action: SignalAction::Hold,
                     reason: format!(
-                        "Harga di dalam kanal BB ({:.2} - {:.2}), RSI {:.1}",
+                        "Harga di dalam kanal BB ({:.2} - {:.2}), RSI {:.2}",
                         bb_lower, bb_upper, rsi
                     ),
                     rsi,
                     ema_fast: ema9[last],
                     ema_slow: bb_mid,
                     price,
+                    candle_time,
                 }
             }
         }
@@ -466,5 +491,85 @@ pub fn run_backtest(
         max_drawdown_pct: (max_drawdown_pct * 100.0).round() / 100.0,
         equity_curve,
         recent_trades,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GridPlan {
+    pub symbol: String,
+    pub center_price: f64,
+    pub low_price: f64,
+    pub high_price: f64,
+    pub levels: Vec<f64>,
+    pub level_count: usize,
+    pub step_pct: f64,
+    pub capital_usdt: f64,
+    pub per_level_usdt: f64,
+    pub trailing: String,
+    pub pump_protection: String,
+    pub note: String,
+}
+
+/// Rencana grid spot berbatas modal: modal dibagi rata, TANPA martingale,
+/// tanpa leverage. Ini preview/rencana demo; eksekusi otomatis V2 tetap
+/// strategi sinyal 1 posisi per simbol supaya tidak buka-tutup terus.
+pub fn build_grid_plan(symbol: &str, price: f64, capital: f64, levels: usize, range_pct: f64) -> GridPlan {
+    let n = levels.clamp(4, 60);
+    let half = range_pct.clamp(2.0, 40.0) / 200.0;
+    let low = price * (1.0 - half);
+    let high = price * (1.0 + half);
+    let step = (high - low) / (n - 1) as f64;
+    let levels_v: Vec<f64> = (0..n).map(|i| low + step * i as f64).collect();
+    GridPlan {
+        symbol: symbol.to_uppercase(),
+        center_price: price,
+        low_price: low,
+        high_price: high,
+        levels: levels_v,
+        level_count: n,
+        step_pct: if price > 0.0 { step / price * 100.0 } else { 0.0 },
+        capital_usdt: capital,
+        per_level_usdt: capital / n as f64,
+        trailing: "Mati (rentang tetap, tidak mengejar harga)".into(),
+        pump_protection: "Aktif: tidak entry baru bila berita severe / harga di luar rentang".into(),
+        note: "Preview grid demo berbatas modal, tanpa martingale dan tanpa leverage. Belum menempatkan order grid otomatis.".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn candles(closes: &[f64]) -> Vec<Candle> {
+        closes.iter().enumerate().map(|(i, &c)| Candle {
+            timestamp: i as i64 * 900_000, open: c, high: c * 1.001,
+            low: c * 0.999, close: c, volume: 1.0,
+        }).collect()
+    }
+    #[test]
+    fn rsi_is_per_series_not_shared() {
+        let up: Vec<f64> = (0..80).map(|i| 100.0 + i as f64).collect();
+        let down: Vec<f64> = (0..80).map(|i| 200.0 - i as f64).collect();
+        assert!(calc_rsi(&up, 14) > 90.0);
+        assert!(calc_rsi(&down, 14) < 10.0);
+        let a = evaluate_strategy(StrategyKind::TrendEma, MarketCategory::Linear, &candles(&up));
+        let b = evaluate_strategy(StrategyKind::TrendEma, MarketCategory::Linear, &candles(&down));
+        assert!((a.rsi - b.rsi).abs() > 50.0);
+    }
+    #[test]
+    fn live_signal_ignores_in_progress_candle() {
+        // Harga turun stabil, candle terakhir (belum tutup) melonjak liar.
+        let mut closes: Vec<f64> = (0..80).map(|i| 200.0 - i as f64 * 0.5).collect();
+        let last_closed = (closes.len() as i64 - 1) * 900_000;
+        closes.push(400.0); // candle berjalan yang melonjak
+        let with_spike = evaluate_live(StrategyKind::TrendEma, MarketCategory::Linear, &candles(&closes));
+        assert_eq!(with_spike.candle_time, last_closed);
+        assert_ne!(with_spike.action, SignalAction::Buy);
+    }
+    #[test]
+    fn grid_is_bounded_and_even() {
+        let g = build_grid_plan("BTCUSDT", 100.0, 500.0, 20, 10.0);
+        assert_eq!(g.levels.len(), 20);
+        assert!((g.low_price - 95.0).abs() < 1e-9);
+        assert!((g.per_level_usdt * 20.0 - 500.0).abs() < 1e-9);
     }
 }
