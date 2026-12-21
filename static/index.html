@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="BybitBot" />
+  <meta name="theme-color" content="#0b0f19" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <title>Bybit Rust Trading Bot</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #131a2a;
+      --card-border: #1f2a44;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --safe-top: env(safe-area-inset-top, 12px);
+      --safe-bottom: env(safe-area-inset-bottom, 16px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-top: calc(var(--safe-top) + 56px);
+      padding-bottom: calc(var(--safe-bottom) + 76px);
+      min-height: 100vh;
+    }
+    header {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      padding: calc(var(--safe-top) + 8px) 16px 10px;
+      background: rgba(11, 15, 25, 0.88);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--card-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 50;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
+    .badge {
+      font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+      letter-spacing: 0.4px; text-transform: uppercase;
+    }
+    .badge-demo { background: rgba(245, 158, 11, 0.18); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.4); }
+    .badge-live { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.55); }
+    .badge-buy { background: rgba(16, 185, 129, 0.18); color: var(--green); }
+    .badge-sell { background: rgba(239, 68, 68, 0.18); color: var(--red); }
+    .badge-hold { background: rgba(148, 163, 184, 0.16); color: var(--muted); }
+
+    .container { max-width: 680px; margin: 0 auto; padding: 12px 14px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 15px;
+      margin-bottom: 12px;
+    }
+    .card-title {
+      font-size: 12px; font-weight: 700; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.6px;
+      margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .big-num { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
+    .sub-row { display: flex; gap: 16px; margin-top: 8px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+
+    .btn {
+      width: 100%; border: none; border-radius: 12px; padding: 13px 16px;
+      font-size: 15px; font-weight: 700; cursor: pointer; transition: opacity 0.15s, transform 0.1s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-green { background: var(--green); color: #052e16; }
+    .btn-red { background: var(--red); color: #fff; }
+    .btn-blue { background: var(--blue); color: #fff; }
+    .btn-outline { background: transparent; border: 1px solid var(--card-border); color: var(--text); }
+    .btn-sm { width: auto; padding: 7px 12px; font-size: 12px; border-radius: 9px; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .stat-box {
+      background: rgba(255,255,255,0.03); border: 1px solid var(--card-border);
+      border-radius: 12px; padding: 10px;
+    }
+    .stat-label { font-size: 11px; color: var(--muted); }
+    .stat-val { font-size: 16px; font-weight: 700; margin-top: 3px; }
+
+    .list-item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,0.05);
+      gap: 10px;
+    }
+    .list-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .sym { font-weight: 700; font-size: 15px; }
+    .reason { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.35; }
+
+    label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 5px; font-weight: 600; }
+    input, select {
+      width: 100%; background: #0b0f19; border: 1px solid var(--card-border);
+      color: var(--text); border-radius: 10px; padding: 11px 12px; font-size: 14px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--blue); }
+
+    .tab-bar {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      padding: 8px 10px calc(var(--safe-bottom) + 4px);
+      background: rgba(11, 15, 25, 0.94);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-top: 1px solid var(--card-border);
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      z-index: 50;
+    }
+    .tab-btn {
+      background: none; border: none; color: var(--muted);
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      font-size: 11px; font-weight: 600; cursor: pointer; padding: 4px;
+    }
+    .tab-btn.active { color: var(--amber); }
+    .tab-icon { font-size: 19px; }
+
+    .page { display: none; }
+    .page.active { display: block; }
+
+    .log-box {
+      max-height: 220px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 11.5px; line-height: 1.5;
+    }
+    .log-line { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.04); }
+    .log-time { color: var(--muted); margin-right: 6px; }
+    .log-TRADE, .log-SUCCESS { color: var(--green); }
+    .log-ERROR { color: var(--red); }
+    .log-WARN { color: var(--amber); }
+
+    .toast {
+      position: fixed; top: calc(var(--safe-top) + 64px); left: 50%; transform: translateX(-50%);
+      background: #1e293b; border: 1px solid var(--card-border); color: #fff;
+      padding: 10px 16px; border-radius: 12px; font-size: 13px; font-weight: 600;
+      z-index: 100; display: none; box-shadow: 0 10px 25px rgba(0,0,0,0.45);
+      max-width: 90%; text-align: center;
+    }
+    canvas { width: 100%; height: 170px; display: block; border-radius: 10px; background: #0b0f19; }
+    .hint {
+      font-size: 12px; color: var(--muted); background: rgba(59, 130, 246, 0.1);
+      border: 1px solid rgba(59, 130, 246, 0.25); border-radius: 10px; padding: 10px;
+      line-height: 1.45; margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>🦀 Bybit Rust Bot</span>
+    </div>
+    <div style="display:flex; gap:6px; align-items:center;">
+      <span id="hdrMode" class="badge badge-demo">DEMO</span>
+      <span id="hdrRun" class="badge badge-hold">STOPPED</span>
+    </div>
+  </header>
+
+  <div id="toast" class="toast"></div>
+
+  <!-- VPS PASSWORD LOCK SCREEN -->
+  <div id="lockScreen" style="display:none; position:fixed; inset:0; background:rgba(11,15,25,0.97); z-index:200; align-items:center; justify-content:center; padding:24px;">
+    <div class="card" style="width:100%; max-width:360px; text-align:center;">
+      <div style="font-size:36px; margin-bottom:8px;">🔒</div>
+      <div style="font-size:18px; font-weight:800; margin-bottom:6px;">Bybit Bot Terkunci</div>
+      <div class="reason" style="margin-bottom:14px;">Masukkan password dashboard untuk membuka kontrol bot.</div>
+      <input id="lockPassInput" type="password" placeholder="Password Dashboard" onkeydown="if(event.key==='Enter') unlockDashboard()" />
+      <button class="btn btn-blue" style="margin-top:12px;" onclick="unlockDashboard()">Buka Dashboard</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <!-- PAGE 1: DASHBOARD -->
+    <section id="page-home" class="page active">
+      <div class="card">
+        <div class="card-title">
+          <span>Saldo Akun Bybit</span>
+          <span id="accCatBadge" style="color:var(--amber)">FUTURES</span>
+        </div>
+        <div id="walletEquity" class="big-num">$0.00</div>
+        <div class="sub-row">
+          <span>Tersedia: <strong id="walletAvail">$0.00</strong></span>
+          <span>Unrealized PnL: <strong id="walletPnl">$0.00</strong></span>
+        </div>
+        <div id="accHint" class="hint" style="display:none;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Kontrol Auto-Trading</span>
+          <span id="activeStratLabel">-</span>
+        </div>
+        <div class="grid-2">
+          <button id="btnStart" class="btn btn-green" onclick="toggleBot(true)">▶ Start Bot</button>
+          <button id="btnStop" class="btn btn-red" onclick="toggleBot(false)">■ Stop Bot</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Posisi Aktif</span>
+          <button class="btn btn-outline btn-sm" onclick="refreshAll()">↻ Refresh</button>
+        </div>
+        <div id="positionsList"><div class="reason">Tidak ada posisi terbuka.</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Sinyal Market Live</span>
+          <span id="marketTf">-</span>
+        </div>
+        <div id="marketList"><div class="reason">Memuat data Bybit...</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Log Aktivitas Bot</span></div>
+        <div id="logsList" class="log-box"></div>
+      </div>
+    </section>
+
+    <!-- PAGE 2: BACKTEST -->
+    <section id="page-backtest" class="page">
+      <div class="card">
+        <div class="card-title"><span>Uji Profit Strategi (Data Historis Asli Bybit)</span></div>
+        <div class="grid-2">
+          <div>
+            <label>Pair / Koin</label>
+            <input id="btSymbol" value="BTCUSDT" placeholder="BTCUSDT" />
+          </div>
+          <div>
+            <label>Market</label>
+            <select id="btCategory">
+              <option value="linear">Futures (USDT Perp)</option>
+              <option value="spot">Spot</option>
+            </select>
+          </div>
+        </div>
+        <label>Strategi</label>
+        <select id="btStrategy">
+          <option value="smart_value_dca">Smart Value DCA (Ala Warren Buffett)</option>
+          <option value="trend_ema" selected>Trend Following (EMA 9/21/50)</option>
+          <option value="mean_reversion_rsi_bb">Mean Reversion (RSI + Bollinger Bands)</option>
+        </select>
+        <div class="grid-3">
+          <div>
+            <label>Timeframe</label>
+            <select id="btInterval">
+              <option value="5">5m</option>
+              <option value="15" selected>15m</option>
+              <option value="60">1 Jam</option>
+              <option value="240">4 Jam</option>
+              <option value="D">1 Hari</option>
+            </select>
+          </div>
+          <div>
+            <label>Modal Awal ($)</label>
+            <input id="btCapital" type="number" value="1000" />
+          </div>
+          <div>
+            <label>Order ($)</label>
+            <input id="btOrder" type="number" value="100" />
+          </div>
+        </div>
+        <div class="grid-3">
+          <div>
+            <label>Leverage (x)</label>
+            <input id="btLev" type="number" value="3" />
+          </div>
+          <div>
+            <label>Stop Loss (%)</label>
+            <input id="btSl" type="number" step="0.5" value="2.0" />
+          </div>
+          <div>
+            <label>Take Profit (%)</label>
+            <input id="btTp" type="number" step="0.5" value="4.0" />
+          </div>
+        </div>
+        <button class="btn btn-blue" style="margin-top:14px;" onclick="runBacktestUI()">🧪 Jalankan Backtest Sekarang</button>
+      </div>
+
+      <div id="btResultCard" class="card" style="display:none;">
+        <div class="card-title">
+          <span id="btResTitle">Hasil Backtest</span>
+          <span id="btResCandles"></span>
+        </div>
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div class="stat-box">
+            <div class="stat-label">Total Return</div>
+            <div id="btReturn" class="stat-val">0%</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Net PnL</div>
+            <div id="btPnl" class="stat-val">$0</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Win Rate</div>
+            <div id="btWinRate" class="stat-val">0%</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Max Drawdown</div>
+            <div id="btDrawdown" class="stat-val">0%</div>
+          </div>
+        </div>
+        <canvas id="equityCanvas" width="600" height="220"></canvas>
+        <div class="card-title" style="margin-top:14px;"><span>Riwayat Trade Simulasi</span></div>
+        <div id="btTrades"></div>
+      </div>
+    </section>
+
+    <!-- PAGE 3: MANUAL TRADE -->
+    <section id="page-trade" class="page">
+      <div class="card">
+        <div class="card-title"><span>Tes Eksekusi Order Manual</span></div>
+        <p class="reason" style="margin-top:0;">Cocok untuk ngetes koneksi API Bybit Demo sebelum menyalakan auto-trading.</p>
+        <label>Pair / Koin</label>
+        <input id="trSymbol" value="BTCUSDT" />
+        <label>Nominal Order (USDT)</label>
+        <input id="trAmount" type="number" value="50" />
+        <div class="grid-2" style="margin-top:14px;">
+          <button class="btn btn-green" onclick="manualOrder('Buy')">BUY / LONG</button>
+          <button class="btn btn-red" onclick="manualOrder('Sell')">SELL / SHORT</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 4: SETTINGS -->
+    <section id="page-settings" class="page">
+      <div class="card">
+        <div class="card-title"><span>Mode Trading & Strategi</span></div>
+        <label>Mode Akun Bybit</label>
+        <select id="cfgMode">
+          <option value="demo">DEMO TRADING (api-demo.bybit.com — Saldo Virtual)</option>
+          <option value="testnet">TESTNET (api-testnet.bybit.com — Sandbox)</option>
+          <option value="live">REAL / LIVE TRADING (api.bybit.com — Uang Asli!)</option>
+        </select>
+
+        <div class="grid-2">
+          <div>
+            <label>Tipe Market</label>
+            <select id="cfgCategory">
+              <option value="linear">Futures (USDT Perp)</option>
+              <option value="spot">Spot</option>
+            </select>
+          </div>
+          <div>
+            <label>Timeframe</label>
+            <select id="cfgInterval">
+              <option value="5">5 Menit</option>
+              <option value="15">15 Menit</option>
+              <option value="60">1 Jam</option>
+              <option value="240">4 Jam</option>
+              <option value="D">1 Hari</option>
+            </select>
+          </div>
+        </div>
+
+        <label>Strategi Bot</label>
+        <select id="cfgStrategy">
+          <option value="smart_value_dca">Smart Value DCA (Ala Warren Buffett)</option>
+          <option value="trend_ema">Trend Following (EMA 9/21/50)</option>
+          <option value="mean_reversion_rsi_bb">Mean Reversion (RSI + Bollinger Bands)</option>
+        </select>
+
+        <label>Daftar Koin (pisahkan koma)</label>
+        <input id="cfgSymbols" placeholder="BTCUSDT, ETHUSDT, SOLUSDT" />
+
+        <div class="grid-2">
+          <div>
+            <label>Order per Trade (USDT)</label>
+            <input id="cfgOrderUsdt" type="number" />
+          </div>
+          <div>
+            <label>Leverage Futures (1-50x)</label>
+            <input id="cfgLeverage" type="number" />
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div>
+            <label>Stop Loss (%)</label>
+            <input id="cfgSl" type="number" step="0.5" />
+          </div>
+          <div>
+            <label>Take Profit (%)</label>
+            <input id="cfgTp" type="number" step="0.5" />
+          </div>
+          <div>
+            <label>Max Posisi</label>
+            <input id="cfgMaxPos" type="number" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <label>Batas Modal Maks (USDT)</label>
+            <input id="cfgMaxCap" type="number" />
+          </div>
+          <div>
+            <label>Batas Rugi Harian (USDT)</label>
+            <input id="cfgMaxDailyLoss" type="number" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Notifikasi Telegram & Keamanan VPS</span></div>
+        <label>Telegram Bot Token (opsional, dari @BotFather) <span id="tgStatus"></span></label>
+        <input id="cfgTgToken" type="password" placeholder="Paste Bot Token (kosongkan jika tidak diubah)" autocomplete="off" />
+        <label>Telegram Chat ID</label>
+        <input id="cfgTgChat" placeholder="Contoh: 123456789" autocomplete="off" />
+        <button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="testTelegram()">📨 Tes Kirim Notif Telegram</button>
+
+        <hr style="border:none; border-top:1px solid var(--card-border); margin:14px 0;" />
+        <label>Password Dashboard (wajib diisi kalau deploy ke VPS!) <span id="passStatus"></span></label>
+        <input id="cfgDashPass" type="password" placeholder="Kosongkan jika tidak pakai password" autocomplete="off" />
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>API Keys Bybit (Disimpan Lokal di PC Kamu)</span></div>
+        <div class="hint" style="margin-top:0; margin-bottom:10px;">
+          Cara bikin Demo API Key: Masuk Bybit → pindah ke <strong>Demo Trading</strong> → <strong>API Management</strong> → Create New Key → centang izin <strong>Unified Trading</strong> (jangan centang Withdraw).
+        </div>
+
+        <label>Demo API Key <span id="demoKeyStatus"></span></label>
+        <input id="cfgDemoKey" placeholder="Paste Demo API Key (kosongkan jika tidak diubah)" autocomplete="off" />
+        <label>Demo API Secret</label>
+        <input id="cfgDemoSecret" type="password" placeholder="Paste Demo API Secret" autocomplete="off" />
+
+        <hr style="border:none; border-top:1px solid var(--card-border); margin:14px 0;" />
+
+        <label>Testnet API Key <span id="testnetKeyStatus"></span></label>
+        <input id="cfgTestnetKey" placeholder="Paste Testnet API Key (opsional)" autocomplete="off" />
+        <label>Testnet API Secret</label>
+        <input id="cfgTestnetSecret" type="password" placeholder="Paste Testnet API Secret" autocomplete="off" />
+
+        <hr style="border:none; border-top:1px solid var(--card-border); margin:14px 0;" />
+
+        <label>Live / Real API Key <span id="liveKeyStatus"></span></label>
+        <input id="cfgLiveKey" placeholder="Paste Live API Key (untuk akun asli nanti)" autocomplete="off" />
+        <label>Live / Real API Secret</label>
+        <input id="cfgLiveSecret" type="password" placeholder="Paste Live API Secret" autocomplete="off" />
+
+        <button class="btn btn-blue" style="margin-top:16px;" onclick="saveSettings()">💾 Simpan Pengaturan</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Install di Home Screen iPhone</span></div>
+        <div class="reason">
+          1. Pastikan iPhone & PC Windows berada di Wi-Fi yang sama.<br/>
+          2. Buka URL ini di <strong>Safari iPhone</strong>: <strong id="iphoneUrl" style="color:var(--amber)">-</strong><br/>
+          3. Ketuk tombol <strong>Share (kotak panah atas)</strong> → pilih <strong>Add to Home Screen</strong>.
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <nav class="tab-bar">
+    <button class="tab-btn active" onclick="switchTab('home', this)">
+      <span class="tab-icon">📊</span><span>Dashboard</span>
+    </button>
+    <button class="tab-btn" onclick="switchTab('backtest', this)">
+      <span class="tab-icon">🧪</span><span>Backtest</span>
+    </button>
+    <button class="tab-btn" onclick="switchTab('trade', this)">
+      <span class="tab-icon">⚡</span><span>Trade</span>
+    </button>
+    <button class="tab-btn" onclick="switchTab('settings', this)">
+      <span class="tab-icon">⚙️</span><span>Settings</span>
+    </button>
+  </nav>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    let currentConfig = null;
+    let dashPassword = localStorage.getItem('bybit_bot_pass') || '';
+
+    function unlockDashboard() {
+      dashPassword = document.getElementById('lockPassInput').value.trim();
+      localStorage.setItem('bybit_bot_pass', dashPassword);
+      document.getElementById('lockScreen').style.display = 'none';
+      refreshAll();
+    }
+
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.borderColor = isErr ? '#ef4444' : '#10b981';
+      el.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
+    }
+
+    function switchTab(name, btn) {
+      document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('page-' + name).classList.add('active');
+      btn.classList.add('active');
+      if (name === 'settings') loadConfig();
+    }
+
+    async function api(path, opts = {}) {
+      const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+      if (dashPassword) headers['X-Bot-Pass'] = dashPassword;
+      const res = await fetch(path, { ...opts, headers });
+      const data = await res.json();
+      if (res.status === 401 && data.auth_required) {
+        document.getElementById('lockScreen').style.display = 'flex';
+        throw new Error('Password dashboard diperlukan');
+      }
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || 'Request gagal');
+      }
+      return data;
+    }
+
+    async function testTelegram() {
+      try {
+        const res = await api('/api/telegram/test', { method: 'POST' });
+        showToast(res.message || 'Notif tes terkirim!');
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function loadStatus() {
+      try {
+        const data = await api('/api/status');
+        const modeEl = document.getElementById('hdrMode');
+        modeEl.textContent = data.mode === 'live' ? 'LIVE REAL' : (data.mode === 'testnet' ? 'TESTNET' : 'DEMO');
+        modeEl.className = 'badge ' + (data.mode === 'live' ? 'badge-live' : 'badge-demo');
+
+        const runEl = document.getElementById('hdrRun');
+        runEl.textContent = data.running ? 'RUNNING' : 'STOPPED';
+        runEl.className = 'badge ' + (data.running ? 'badge-buy' : 'badge-hold');
+
+        document.getElementById('activeStratLabel').textContent = data.strategy_name;
+        document.getElementById('accCatBadge').textContent = data.category === 'spot' ? 'SPOT' : 'FUTURES';
+        document.getElementById('iphoneUrl').textContent = data.local_url;
+
+        const logsHtml = (data.logs || []).map(l =>
+          `<div class="log-line log-${l.level}"><span class="log-time">[${l.timestamp}]</span>${l.message}</div>`
+        ).join('');
+        document.getElementById('logsList').innerHTML = logsHtml || '<div class="reason">Belum ada log.</div>';
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function loadAccount() {
+      try {
+        const data = await api('/api/account');
+        const hint = document.getElementById('accHint');
+        if (!data.connected) {
+          hint.style.display = 'block';
+          hint.textContent = data.message;
+          document.getElementById('walletEquity').textContent = 'Belum Terhubung';
+          document.getElementById('walletAvail').textContent = '-';
+          document.getElementById('walletPnl').textContent = '-';
+          document.getElementById('positionsList').innerHTML = '<div class="reason">Hubungkan API Key Demo di tab Settings.</div>';
+          return;
+        }
+        hint.style.display = 'none';
+        const w = data.wallet;
+        document.getElementById('walletEquity').textContent = '$' + w.total_equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        document.getElementById('walletAvail').textContent = '$' + w.available_balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+        const pnlEl = document.getElementById('walletPnl');
+        pnlEl.textContent = (w.total_unrealised_pnl >= 0 ? '+' : '') + '$' + w.total_unrealised_pnl.toFixed(2);
+        pnlEl.className = w.total_unrealised_pnl >= 0 ? 'pos' : 'neg';
+
+        const posList = data.positions || [];
+        if (posList.length === 0) {
+          document.getElementById('positionsList').innerHTML = '<div class="reason">Tidak ada posisi Futures terbuka.</div>';
+        } else {
+          document.getElementById('positionsList').innerHTML = posList.map(p => `
+            <div class="list-item">
+              <div>
+                <div class="sym">${p.symbol} <span class="badge ${p.side === 'Buy' ? 'badge-buy' : 'badge-sell'}">${p.side === 'Buy' ? 'LONG' : 'SHORT'} ${p.leverage}x</span></div>
+                <div class="reason">Size: ${p.size} | Entry: $${p.avg_price.toFixed(2)} | Mark: $${p.mark_price.toFixed(2)}</div>
+              </div>
+              <div style="text-align:right;">
+                <div class="${p.unrealised_pnl >= 0 ? 'pos' : 'neg'}" style="font-weight:700; margin-bottom:4px;">
+                  ${p.unrealised_pnl >= 0 ? '+' : ''}$${p.unrealised_pnl.toFixed(2)}
+                </div>
+                <button class="btn btn-red btn-sm" onclick="closePos('${p.symbol}','${p.side}',${p.size})">Tutup</button>
+              </div>
+            </div>
+          `).join('');
+        }
+      } catch (e) {
+        document.getElementById('accHint').style.display = 'block';
+        document.getElementById('accHint').textContent = 'Error koneksi Bybit: ' + e.message;
+      }
+    }
+
+    async function loadMarket() {
+      try {
+        const data = await api('/api/market');
+        document.getElementById('marketTf').textContent = 'TF ' + data.interval + 'm';
+        const html = (data.items || []).map(item => {
+          const act = item.signal.action;
+          const badgeClass = act === 'BUY' ? 'badge-buy' : act === 'SELL' ? 'badge-sell' : 'badge-hold';
+          const chgClass = item.change_24h_pct >= 0 ? 'pos' : 'neg';
+          return `
+            <div class="list-item">
+              <div style="flex:1;">
+                <div class="sym">${item.symbol} <span class="${chgClass}" style="font-size:12px; font-weight:600;">${item.change_24h_pct >= 0 ? '+' : ''}${item.change_24h_pct}%</span></div>
+                <div class="reason">${item.signal.reason}</div>
+              </div>
+              <div style="text-align:right;">
+                <div style="font-weight:700;">$${item.price.toLocaleString()}</div>
+                <span class="badge ${badgeClass}" style="margin-top:4px; display:inline-block;">${act}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+        document.getElementById('marketList').innerHTML = html || '<div class="reason">Tidak ada data market.</div>';
+      } catch (e) {
+        document.getElementById('marketList').innerHTML = '<div class="reason">Gagal memuat market: ' + e.message + '</div>';
+      }
+    }
+
+    async function loadConfig() {
+      try {
+        const data = await api('/api/config');
+        const c = data.config;
+        currentConfig = c;
+        document.getElementById('cfgMode').value = c.mode;
+        document.getElementById('cfgCategory').value = c.category;
+        document.getElementById('cfgInterval').value = c.interval;
+        document.getElementById('cfgStrategy').value = c.strategy;
+        document.getElementById('cfgSymbols').value = (c.symbols || []).join(', ');
+        document.getElementById('cfgOrderUsdt').value = c.order_usdt;
+        document.getElementById('cfgLeverage').value = c.leverage;
+        document.getElementById('cfgSl').value = c.stop_loss_pct;
+        document.getElementById('cfgTp').value = c.take_profit_pct;
+        document.getElementById('cfgMaxPos').value = c.max_open_positions;
+        document.getElementById('cfgMaxCap').value = c.max_capital_usdt;
+        document.getElementById('cfgMaxDailyLoss').value = c.max_daily_loss_usdt;
+        document.getElementById('cfgTgChat').value = c.telegram_chat_id || '';
+        document.getElementById('tgStatus').textContent = c.has_telegram ? '(Aktif)' : '(Nonaktif)';
+        document.getElementById('passStatus').textContent = c.has_dashboard_password ? '(Terkunci)' : '(Tanpa Password)';
+        document.getElementById('demoKeyStatus').textContent = c.has_demo_keys ? `(Terpasang: ${c.demo_api_key_preview})` : '(Belum diisi)';
+        document.getElementById('testnetKeyStatus').textContent = c.has_testnet_keys ? `(Terpasang: ${c.testnet_api_key_preview})` : '(Belum diisi)';
+        document.getElementById('liveKeyStatus').textContent = c.has_live_keys ? `(Terpasang: ${c.live_api_key_preview})` : '(Belum diisi)';
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function saveSettings() {
+      const mode = document.getElementById('cfgMode').value;
+      if (mode === 'live' && (!currentConfig || currentConfig.mode !== 'live')) {
+        if (!confirm('PERINGATAN: Kamu akan pindah ke mode REAL / LIVE TRADING (uang asli Bybit). Yakin lanjutkan?')) {
+          return;
+        }
+      }
+      const newPass = document.getElementById('cfgDashPass').value;
+      const payload = {
+        mode,
+        category: document.getElementById('cfgCategory').value,
+        interval: document.getElementById('cfgInterval').value,
+        strategy: document.getElementById('cfgStrategy').value,
+        symbols: document.getElementById('cfgSymbols').value.split(',').map(s => s.trim()).filter(Boolean),
+        order_usdt: parseFloat(document.getElementById('cfgOrderUsdt').value),
+        leverage: parseInt(document.getElementById('cfgLeverage').value, 10),
+        stop_loss_pct: parseFloat(document.getElementById('cfgSl').value),
+        take_profit_pct: parseFloat(document.getElementById('cfgTp').value),
+        max_open_positions: parseInt(document.getElementById('cfgMaxPos').value, 10),
+        max_capital_usdt: parseFloat(document.getElementById('cfgMaxCap').value),
+        max_daily_loss_usdt: parseFloat(document.getElementById('cfgMaxDailyLoss').value),
+        demo_api_key: document.getElementById('cfgDemoKey').value || null,
+        demo_api_secret: document.getElementById('cfgDemoSecret').value || null,
+        testnet_api_key: document.getElementById('cfgTestnetKey').value || null,
+        testnet_api_secret: document.getElementById('cfgTestnetSecret').value || null,
+        live_api_key: document.getElementById('cfgLiveKey').value || null,
+        live_api_secret: document.getElementById('cfgLiveSecret').value || null,
+        telegram_bot_token: document.getElementById('cfgTgToken').value || null,
+        telegram_chat_id: document.getElementById('cfgTgChat').value || null,
+        dashboard_password: newPass ? newPass : null,
+      };
+      try {
+        await api('/api/config', { method: 'POST', body: JSON.stringify(payload) });
+        if (newPass) {
+          dashPassword = newPass.trim();
+          localStorage.setItem('bybit_bot_pass', dashPassword);
+        }
+        document.getElementById('cfgDemoKey').value = '';
+        document.getElementById('cfgDemoSecret').value = '';
+        document.getElementById('cfgTestnetKey').value = '';
+        document.getElementById('cfgTestnetSecret').value = '';
+        document.getElementById('cfgLiveKey').value = '';
+        document.getElementById('cfgLiveSecret').value = '';
+        document.getElementById('cfgTgToken').value = '';
+        document.getElementById('cfgDashPass').value = '';
+        showToast('Pengaturan berhasil disimpan!');
+        await loadConfig();
+        await refreshAll();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function toggleBot(start) {
+      try {
+        await api(start ? '/api/bot/start' : '/api/bot/stop', { method: 'POST' });
+        showToast(start ? 'Bot dijalankan!' : 'Bot dihentikan.');
+        await loadStatus();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function manualOrder(side) {
+      const symbol = document.getElementById('trSymbol').value.trim().toUpperCase();
+      const order_usdt = parseFloat(document.getElementById('trAmount').value);
+      if (!confirm(`Kirim Market Order ${side.toUpperCase()} ${symbol} sebesar $${order_usdt}?`)) return;
+      try {
+        await api('/api/order/manual', {
+          method: 'POST',
+          body: JSON.stringify({ symbol, side, order_usdt })
+        });
+        showToast(`Order ${side} ${symbol} terkirim!`);
+        await refreshAll();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function closePos(symbol, side, size) {
+      if (!confirm(`Tutup posisi ${symbol}?`)) return;
+      try {
+        await api('/api/position/close', {
+          method: 'POST',
+          body: JSON.stringify({ symbol, side, size })
+        });
+        showToast(`Posisi ${symbol} ditutup!`);
+        await refreshAll();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function runBacktestUI() {
+      showToast('Mengambil data historis Bybit & menghitung...');
+      const payload = {
+        symbol: document.getElementById('btSymbol').value.trim().toUpperCase(),
+        category: document.getElementById('btCategory').value,
+        strategy: document.getElementById('btStrategy').value,
+        interval: document.getElementById('btInterval').value,
+        candles: 500,
+        initial_capital: parseFloat(document.getElementById('btCapital').value),
+        order_usdt: parseFloat(document.getElementById('btOrder').value),
+        leverage: parseInt(document.getElementById('btLev').value, 10),
+        stop_loss_pct: parseFloat(document.getElementById('btSl').value),
+        take_profit_pct: parseFloat(document.getElementById('btTp').value),
+      };
+      try {
+        const data = await api('/api/backtest', { method: 'POST', body: JSON.stringify(payload) });
+        const r = data.result;
+        document.getElementById('btResultCard').style.display = 'block';
+        document.getElementById('btResTitle').textContent = `${r.symbol} — ${r.strategy}`;
+        document.getElementById('btResCandles').textContent = `${r.candles_tested} candle`;
+
+        const retEl = document.getElementById('btReturn');
+        retEl.textContent = (r.total_return_pct >= 0 ? '+' : '') + r.total_return_pct + '%';
+        retEl.className = 'stat-val ' + (r.total_return_pct >= 0 ? 'pos' : 'neg');
+
+        const pnlEl = document.getElementById('btPnl');
+        pnlEl.textContent = (r.net_pnl_usdt >= 0 ? '+' : '') + '$' + r.net_pnl_usdt.toFixed(2);
+        pnlEl.className = 'stat-val ' + (r.net_pnl_usdt >= 0 ? 'pos' : 'neg');
+
+        document.getElementById('btWinRate').textContent = `${r.win_rate_pct}% (${r.winning_trades}/${r.total_trades})`;
+        document.getElementById('btDrawdown').textContent = '-' + r.max_drawdown_pct + '%';
+
+        drawEquityCurve(r.equity_curve, r.initial_capital);
+
+        document.getElementById('btTrades').innerHTML = (r.recent_trades || []).map(t => `
+          <div class="list-item">
+            <div>
+              <div class="sym"><span class="badge ${t.side === 'LONG' ? 'badge-buy' : 'badge-sell'}">${t.side}</span> ${t.exit_reason}</div>
+              <div class="reason">$${t.entry_price.toFixed(2)} → $${t.exit_price.toFixed(2)}</div>
+            </div>
+            <div class="${t.pnl_usdt >= 0 ? 'pos' : 'neg'}" style="font-weight:700;">
+              ${t.pnl_usdt >= 0 ? '+' : ''}$${t.pnl_usdt.toFixed(2)} (${t.pnl_pct.toFixed(1)}%)
+            </div>
+          </div>
+        `).join('') || '<div class="reason">Tidak ada trade terpicu pada rentang data ini. Coba ganti timeframe atau strategi.</div>';
+
+        showToast('Backtest selesai!');
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    function drawEquityCurve(points, baseline) {
+      const canvas = document.getElementById('equityCanvas');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (!points || points.length < 2) return;
+
+      const min = Math.min(...points, baseline) * 0.995;
+      const max = Math.max(...points, baseline) * 1.005;
+      const range = (max - min) || 1;
+
+      // Baseline dashed line
+      const baseY = h - ((baseline - min) / range) * (h - 24) - 12;
+      ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(0, baseY); ctx.lineTo(w, baseY); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Equity line
+      const isUp = points[points.length - 1] >= baseline;
+      ctx.strokeStyle = isUp ? '#10b981' : '#ef4444';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      points.forEach((v, idx) => {
+        const x = (idx / (points.length - 1)) * w;
+        const y = h - ((v - min) / range) * (h - 24) - 12;
+        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadStatus(), loadAccount(), loadMarket()]);
+    }
+
+    refreshAll();
+    setInterval(() => {
+      loadStatus();
+      loadMarket();
+    }, 15000);
+  </script>
+</body>
+</html>
