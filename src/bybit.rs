@@ -1,0 +1,527 @@
+use anyhow::{anyhow, Result};
+use chrono::Utc;
+use hmac::{Hmac, Mac};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::Sha256;
+
+use crate::config::{MarketCategory, TradingMode};
+
+type HmacSha256 = Hmac<Sha256>;
+
+const RECV_WINDOW: &str = "5000";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Candle {
+    pub timestamp: i64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TickerInfo {
+    pub symbol: String,
+    pub last_price: f64,
+    pub price_24h_pcnt: f64,
+    pub high_24h: f64,
+    pub low_24h: f64,
+    pub volume_24h: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoinBalance {
+    pub coin: String,
+    pub equity: f64,
+    pub wallet_balance: f64,
+    pub unrealised_pnl: f64,
+    pub usd_value: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WalletSummary {
+    pub total_equity: f64,
+    pub available_balance: f64,
+    pub total_unrealised_pnl: f64,
+    pub coins: Vec<CoinBalance>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PositionInfo {
+    pub symbol: String,
+    pub side: String,
+    pub size: f64,
+    pub avg_price: f64,
+    pub mark_price: f64,
+    pub unrealised_pnl: f64,
+    pub leverage: String,
+    pub take_profit: String,
+    pub stop_loss: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstrumentPrecision {
+    pub qty_step: f64,
+    pub min_order_qty: f64,
+    pub tick_size: f64,
+}
+
+#[derive(Clone)]
+pub struct BybitClient {
+    http: Client,
+    mode: TradingMode,
+    api_key: String,
+    api_secret: String,
+}
+
+impl BybitClient {
+    pub fn new(mode: TradingMode, api_key: String, api_secret: String) -> Self {
+        let http = Client::builder()
+            .user_agent("bybit-rust-bot/0.2")
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .unwrap_or_default();
+        Self {
+            http,
+            mode,
+            api_key,
+            api_secret,
+        }
+    }
+
+    fn base_url(&self) -> &'static str {
+        self.mode.base_url()
+    }
+
+    /// Public market data always comes from mainnet endpoint (same live prices as Demo Trading).
+    fn public_base_url(&self) -> &'static str {
+        "https://api.bybit.com"
+    }
+
+    fn sign(&self, timestamp: &str, payload: &str) -> Result<String> {
+        let sign_str = format!("{}{}{}{}", timestamp, self.api_key, RECV_WINDOW, payload);
+        let mut mac = HmacSha256::new_from_slice(self.api_secret.as_bytes())
+            .map_err(|e| anyhow!("HMAC init error: {}", e))?;
+        mac.update(sign_str.as_bytes());
+        Ok(hex::encode(mac.finalize().into_bytes()))
+    }
+
+    async fn get_public(&self, path: &str, query: &str) -> Result<Value> {
+        let url = if query.is_empty() {
+            format!("{}{}", self.public_base_url(), path)
+        } else {
+            format!("{}{}?{}", self.public_base_url(), path, query)
+        };
+
+        let resp = self.http.get(&url).send().await?;
+        let text = resp.text().await?;
+        let body: Value = serde_json::from_str(&text)
+            .map_err(|e| anyhow!("Invalid JSON from Bybit ({}): {}", e, text))?;
+
+        let ret_code = body["retCode"].as_i64().unwrap_or(-1);
+        if ret_code != 0 {
+            let msg = body["retMsg"].as_str().unwrap_or("Unknown Bybit error");
+            return Err(anyhow!("Bybit error {}: {}", ret_code, msg));
+        }
+        Ok(body["result"].clone())
+    }
+
+    async fn get_signed(&self, path: &str, query: &str) -> Result<Value> {
+        if self.api_key.trim().is_empty() || self.api_secret.trim().is_empty() {
+            return Err(anyhow!(
+                "API Key untuk mode {} belum diisi. Buka tab Settings untuk memasukkan API Key.",
+                self.mode.label()
+            ));
+        }
+
+        let timestamp = Utc::now().timestamp_millis().to_string();
+        let signature = self.sign(&timestamp, query)?;
+        let url = if query.is_empty() {
+            format!("{}{}", self.base_url(), path)
+        } else {
+            format!("{}{}?{}", self.base_url(), path, query)
+        };
+
+        let resp = self
+            .http
+            .get(&url)
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", &timestamp)
+            .header("X-BAPI-RECV-WINDOW", RECV_WINDOW)
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-SIGN-TYPE", "2")
+            .send()
+            .await?;
+
+        let text = resp.text().await?;
+        let body: Value = serde_json::from_str(&text)
+            .map_err(|e| anyhow!("Invalid JSON from Bybit ({}): {}", e, text))?;
+
+        let ret_code = body["retCode"].as_i64().unwrap_or(-1);
+        if ret_code != 0 {
+            let msg = body["retMsg"].as_str().unwrap_or("Unknown Bybit error");
+            return Err(anyhow!("Bybit error {}: {}", ret_code, msg));
+        }
+        Ok(body["result"].clone())
+    }
+
+    async fn post_signed(&self, path: &str, payload: Value) -> Result<Value> {
+        if self.api_key.trim().is_empty() || self.api_secret.trim().is_empty() {
+            return Err(anyhow!(
+                "API Key untuk mode {} belum diisi. Buka tab Settings untuk memasukkan API Key.",
+                self.mode.label()
+            ));
+        }
+
+        let timestamp = Utc::now().timestamp_millis().to_string();
+        let body_str = serde_json::to_string(&payload)?;
+        let signature = self.sign(&timestamp, &body_str)?;
+        let url = format!("{}{}", self.base_url(), path);
+
+        let resp = self
+            .http
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", &timestamp)
+            .header("X-BAPI-RECV-WINDOW", RECV_WINDOW)
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-SIGN-TYPE", "2")
+            .body(body_str)
+            .send()
+            .await?;
+
+        let text = resp.text().await?;
+        let body: Value = serde_json::from_str(&text)
+            .map_err(|e| anyhow!("Invalid JSON from Bybit ({}): {}", e, text))?;
+
+        let ret_code = body["retCode"].as_i64().unwrap_or(-1);
+        if ret_code != 0 {
+            let msg = body["retMsg"].as_str().unwrap_or("Unknown Bybit error");
+            return Err(anyhow!("Bybit error {}: {}", ret_code, msg));
+        }
+        Ok(body["result"].clone())
+    }
+
+    /// Fetch historical klines (oldest -> newest).
+    pub async fn get_klines(
+        &self,
+        category: MarketCategory,
+        symbol: &str,
+        interval: &str,
+        limit: usize,
+    ) -> Result<Vec<Candle>> {
+        let query = format!(
+            "category={}&symbol={}&interval={}&limit={}",
+            category.as_bybit_str(),
+            symbol.to_uppercase(),
+            interval,
+            limit.min(1000)
+        );
+        let result = self.get_public("/v5/market/kline", &query).await?;
+        let list = result["list"]
+            .as_array()
+            .ok_or_else(|| anyhow!("No kline list in response"))?;
+
+        let mut candles: Vec<Candle> = list
+            .iter()
+            .filter_map(|item| {
+                let arr = item.as_array()?;
+                if arr.len() < 6 {
+                    return None;
+                }
+                Some(Candle {
+                    timestamp: arr[0].as_str()?.parse().ok()?,
+                    open: arr[1].as_str()?.parse().ok()?,
+                    high: arr[2].as_str()?.parse().ok()?,
+                    low: arr[3].as_str()?.parse().ok()?,
+                    close: arr[4].as_str()?.parse().ok()?,
+                    volume: arr[5].as_str()?.parse().ok()?,
+                })
+            })
+            .collect();
+
+        // Bybit returns newest first; reverse to chronological order.
+        candles.reverse();
+        Ok(candles)
+    }
+
+    pub async fn get_ticker(
+        &self,
+        category: MarketCategory,
+        symbol: &str,
+    ) -> Result<TickerInfo> {
+        let query = format!(
+            "category={}&symbol={}",
+            category.as_bybit_str(),
+            symbol.to_uppercase()
+        );
+        let result = self.get_public("/v5/market/tickers", &query).await?;
+        let item = result["list"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .ok_or_else(|| anyhow!("Ticker not found for {}", symbol))?;
+
+        Ok(TickerInfo {
+            symbol: item["symbol"].as_str().unwrap_or(symbol).to_string(),
+            last_price: parse_f64(&item["lastPrice"]),
+            price_24h_pcnt: parse_f64(&item["price24hPcnt"]) * 100.0,
+            high_24h: parse_f64(&item["highPrice24h"]),
+            low_24h: parse_f64(&item["lowPrice24h"]),
+            volume_24h: parse_f64(&item["volume24h"]),
+        })
+    }
+
+    pub async fn get_instrument_precision(
+        &self,
+        category: MarketCategory,
+        symbol: &str,
+    ) -> Result<InstrumentPrecision> {
+        let query = format!(
+            "category={}&symbol={}",
+            category.as_bybit_str(),
+            symbol.to_uppercase()
+        );
+        let result = self.get_public("/v5/market/instruments-info", &query).await?;
+        let item = result["list"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .ok_or_else(|| anyhow!("Instrument info not found for {}", symbol))?;
+
+        let lot = &item["lotSizeFilter"];
+        let price = &item["priceFilter"];
+
+        let qty_step = match category {
+            MarketCategory::Spot => parse_f64(&lot["basePrecision"]).max(0.00001),
+            MarketCategory::Linear => parse_f64(&lot["qtyStep"]).max(0.001),
+        };
+        let min_order_qty = parse_f64(&lot["minOrderQty"]).max(qty_step);
+        let tick_size = parse_f64(&price["tickSize"]).max(0.01);
+
+        Ok(InstrumentPrecision {
+            qty_step,
+            min_order_qty,
+            tick_size,
+        })
+    }
+
+    pub async fn get_wallet_balance(&self) -> Result<WalletSummary> {
+        let result = self
+            .get_signed("/v5/account/wallet-balance", "accountType=UNIFIED")
+            .await?;
+
+        let account = result["list"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .ok_or_else(|| anyhow!("Wallet list empty"))?;
+
+        let total_equity = parse_f64(&account["totalEquity"]);
+        let available_balance = parse_f64(&account["totalAvailableBalance"]);
+        let total_unrealised_pnl = parse_f64(&account["totalPerpUPL"]);
+
+        let coins = account["coin"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|c| {
+                        let equity = parse_f64(&c["equity"]);
+                        let wallet_balance = parse_f64(&c["walletBalance"]);
+                        if equity.abs() < 1e-8 && wallet_balance.abs() < 1e-8 {
+                            return None;
+                        }
+                        Some(CoinBalance {
+                            coin: c["coin"].as_str().unwrap_or("").to_string(),
+                            equity,
+                            wallet_balance,
+                            unrealised_pnl: parse_f64(&c["unrealisedPnl"]),
+                            usd_value: parse_f64(&c["usdValue"]),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(WalletSummary {
+            total_equity,
+            available_balance,
+            total_unrealised_pnl,
+            coins,
+        })
+    }
+
+    pub async fn get_positions(&self, category: MarketCategory) -> Result<Vec<PositionInfo>> {
+        if category == MarketCategory::Spot {
+            return Ok(vec![]);
+        }
+
+        let query = format!("category={}&settleCoin=USDT", category.as_bybit_str());
+        let result = self.get_signed("/v5/position/list", &query).await?;
+
+        let positions = result["list"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|p| {
+                        let size = parse_f64(&p["size"]);
+                        if size <= 0.0 {
+                            return None;
+                        }
+                        Some(PositionInfo {
+                            symbol: p["symbol"].as_str().unwrap_or("").to_string(),
+                            side: p["side"].as_str().unwrap_or("").to_string(),
+                            size,
+                            avg_price: parse_f64(&p["avgPrice"]),
+                            mark_price: parse_f64(&p["markPrice"]),
+                            unrealised_pnl: parse_f64(&p["unrealisedPnl"]),
+                            leverage: p["leverage"].as_str().unwrap_or("1").to_string(),
+                            take_profit: p["takeProfit"].as_str().unwrap_or("").to_string(),
+                            stop_loss: p["stopLoss"].as_str().unwrap_or("").to_string(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(positions)
+    }
+
+    pub async fn set_leverage(&self, symbol: &str, leverage: u32) -> Result<()> {
+        let lev = leverage.clamp(1, 50).to_string();
+        let payload = json!({
+            "category": "linear",
+            "symbol": symbol.to_uppercase(),
+            "buyLeverage": lev,
+            "sellLeverage": lev,
+        });
+        match self.post_signed("/v5/position/set-leverage", payload).await {
+            Ok(_) => Ok(()),
+            Err(e) if e.to_string().contains("110043") => Ok(()), // leverage already set
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Place a Market Order on Spot or Linear Futures with optional SL/TP.
+    pub async fn place_market_order(
+        &self,
+        category: MarketCategory,
+        symbol: &str,
+        side: &str, // "Buy" or "Sell"
+        order_usdt: f64,
+        current_price: f64,
+        stop_loss_pct: f64,
+        take_profit_pct: f64,
+        leverage: u32,
+    ) -> Result<Value> {
+        let symbol_upper = symbol.to_uppercase();
+        let prec = self.get_instrument_precision(category, &symbol_upper).await?;
+
+        if category == MarketCategory::Linear {
+            let _ = self.set_leverage(&symbol_upper, leverage).await;
+        }
+
+        let raw_qty = if category == MarketCategory::Linear {
+            (order_usdt * leverage as f64) / current_price
+        } else {
+            order_usdt / current_price
+        };
+
+        let qty = floor_to_step(raw_qty, prec.qty_step).max(prec.min_order_qty);
+        let qty_str = format_step(qty, prec.qty_step);
+
+        let mut payload = json!({
+            "category": category.as_bybit_str(),
+            "symbol": symbol_upper,
+            "side": side,
+            "orderType": "Market",
+            "qty": qty_str,
+        });
+
+        // For Spot market Buy, quoteCoin lets us specify exact USDT amount cleanly.
+        if category == MarketCategory::Spot && side.eq_ignore_ascii_case("Buy") {
+            payload["qty"] = json!(format!("{:.2}", order_usdt));
+            payload["marketUnit"] = json!("quoteCoin");
+        }
+
+        // Attach TP/SL for Linear Futures (and Spot TP/SL supported on Unified).
+        if stop_loss_pct > 0.0 && take_profit_pct > 0.0 && category == MarketCategory::Linear {
+            let (tp_price, sl_price) = if side.eq_ignore_ascii_case("Buy") {
+                (
+                    current_price * (1.0 + take_profit_pct / 100.0),
+                    current_price * (1.0 - stop_loss_pct / 100.0),
+                )
+            } else {
+                (
+                    current_price * (1.0 - take_profit_pct / 100.0),
+                    current_price * (1.0 + stop_loss_pct / 100.0),
+                )
+            };
+
+            let tp_fmt = format_step(floor_to_step(tp_price, prec.tick_size), prec.tick_size);
+            let sl_fmt = format_step(floor_to_step(sl_price, prec.tick_size), prec.tick_size);
+
+            payload["takeProfit"] = json!(tp_fmt);
+            payload["stopLoss"] = json!(sl_fmt);
+            payload["tpslMode"] = json!("Full");
+        }
+
+        self.post_signed("/v5/order/create", payload).await
+    }
+
+    pub async fn close_linear_position(
+        &self,
+        symbol: &str,
+        current_side: &str,
+        size: f64,
+    ) -> Result<Value> {
+        let close_side = if current_side.eq_ignore_ascii_case("Buy") {
+            "Sell"
+        } else {
+            "Buy"
+        };
+        let prec = self
+            .get_instrument_precision(MarketCategory::Linear, symbol)
+            .await?;
+        let qty_str = format_step(size, prec.qty_step);
+
+        let payload = json!({
+            "category": "linear",
+            "symbol": symbol.to_uppercase(),
+            "side": close_side,
+            "orderType": "Market",
+            "qty": qty_str,
+            "reduceOnly": true,
+        });
+
+        self.post_signed("/v5/order/create", payload).await
+    }
+}
+
+fn parse_f64(v: &Value) -> f64 {
+    if let Some(s) = v.as_str() {
+        s.parse::<f64>().unwrap_or(0.0)
+    } else if let Some(n) = v.as_f64() {
+        n
+    } else {
+        0.0
+    }
+}
+
+fn floor_to_step(val: f64, step: f64) -> f64 {
+    if step <= 0.0 {
+        return val;
+    }
+    (val / step).floor() * step
+}
+
+fn format_step(val: f64, step: f64) -> String {
+    let decimals = if step >= 1.0 {
+        0
+    } else {
+        let s = format!("{}", step);
+        s.split('.').nth(1).map(|d| d.trim_end_matches('0').len()).unwrap_or(4)
+    };
+    format!("{:.prec$}", val, prec = decimals)
+}

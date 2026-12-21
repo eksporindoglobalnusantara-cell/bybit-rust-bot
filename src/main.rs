@@ -1,0 +1,534 @@
+mod bybit;
+mod config;
+mod engine;
+mod strategies;
+
+use axum::{
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tower_http::cors::CorsLayer;
+use tower_http::services::ServeDir;
+
+use crate::config::{BotConfig, MarketCategory, StrategyKind, UpdateConfigRequest};
+use crate::engine::{spawn_bot_loop, AppState};
+use crate::strategies::{evaluate_strategy, run_backtest};
+
+type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
+
+fn api_err(code: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (code, Json(json!({ "ok": false, "error": msg.into() })))
+}
+
+fn detect_local_ip() -> String {
+    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
+        if socket.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = socket.local_addr() {
+                return addr.ip().to_string();
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+/// Optional dashboard password check for VPS deployments.
+async fn auth_middleware(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let required_pass = {
+        let cfg = state.config.read().await;
+        cfg.dashboard_password.trim().to_string()
+    };
+
+    if required_pass.is_empty() {
+        return next.run(req).await;
+    }
+
+    let provided = req
+        .headers()
+        .get("x-bot-pass")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+
+    if provided == required_pass {
+        next.run(req).await
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "ok": false, "auth_required": true, "error": "Password dashboard salah atau belum diisi." })),
+        )
+            .into_response()
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt().with_env_filter("info").init();
+
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
+
+    let local_ip = detect_local_ip();
+    let cfg = BotConfig::load();
+    let auto_start = std::env::var("AUTO_START")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false);
+    let can_auto_start = auto_start && cfg.has_active_credentials();
+    let state = AppState::new(cfg, local_ip.clone(), port);
+
+    if can_auto_start {
+        state.running.store(true, Ordering::Relaxed);
+        state
+            .push_log("SUCCESS", "AUTO_START aktif: Bot langsung berjalan otomatis!")
+            .await;
+    }
+
+    state
+        .push_log(
+            "INFO",
+            format!(
+                "Bybit Rust Bot aktif! Buka di iPhone Safari: http://{}:{}",
+                local_ip, port
+            ),
+        )
+        .await;
+
+    spawn_bot_loop(state.clone());
+
+    let protected_api = Router::new()
+        .route("/status", get(get_status))
+        .route("/config", get(get_config).post(update_config))
+        .route("/bot/start", post(start_bot))
+        .route("/bot/stop", post(stop_bot))
+        .route("/account", get(get_account))
+        .route("/market", get(get_market))
+        .route("/backtest", post(post_backtest))
+        .route("/order/manual", post(post_manual_order))
+        .route("/position/close", post(post_close_position))
+        .route("/telegram/test", post(post_test_telegram))
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth_middleware));
+
+    let app = Router::new()
+        .route("/api/auth/info", get(get_auth_info))
+        .nest("/api", protected_api)
+        .nest_service("/", ServeDir::new("static"))
+        .layer(CorsLayer::permissive())
+        .with_state(state);
+
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    println!("============================================================");
+    println!("  BYBIT RUST TRADING BOT + iPHONE PWA DASHBOARD (v2 VPS)");
+    println!("============================================================");
+    println!("  PC Browser    : http://localhost:{}", port);
+    println!("  iPhone Safari : http://{}:{}", local_ip, port);
+    println!("  Tips iPhone   : Safari -> Share -> Add to Home Screen");
+    println!("============================================================");
+
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("Failed to bind port");
+    axum::serve(listener, app).await.expect("Server error");
+}
+
+async fn get_auth_info(State(state): State<Arc<AppState>>) -> ApiResult {
+    let cfg = state.config.read().await;
+    Ok(Json(json!({
+        "ok": true,
+        "password_enabled": !cfg.dashboard_password.trim().is_empty(),
+    })))
+}
+
+async fn get_status(State(state): State<Arc<AppState>>) -> ApiResult {
+    let cfg = state.config.read().await;
+    let logs = state.logs.read().await;
+    let running = state.running.load(Ordering::Relaxed);
+    let daily_loss_tripped = state.daily_loss_tripped.load(Ordering::Relaxed);
+
+    Ok(Json(json!({
+        "ok": true,
+        "running": running,
+        "daily_loss_tripped": daily_loss_tripped,
+        "mode": cfg.mode,
+        "category": cfg.category,
+        "strategy": cfg.strategy,
+        "strategy_name": cfg.strategy.display_name(),
+        "has_credentials": cfg.has_active_credentials(),
+        "has_telegram": cfg.has_telegram(),
+        "local_url": format!("http://{}:{}", state.local_ip, state.port),
+        "uptime_secs": (chrono::Utc::now() - state.started_at).num_seconds(),
+        "logs": *logs,
+    })))
+}
+
+async fn get_config(State(state): State<Arc<AppState>>) -> ApiResult {
+    let cfg = state.config.read().await;
+    Ok(Json(json!({
+        "ok": true,
+        "config": cfg.to_public_view(),
+    })))
+}
+
+async fn update_config(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<UpdateConfigRequest>,
+) -> ApiResult {
+    let mut cfg = state.config.write().await;
+
+    if let Some(mode) = req.mode {
+        if mode != cfg.mode {
+            state.running.store(false, Ordering::Relaxed);
+        }
+        cfg.mode = mode;
+    }
+    if let Some(cat) = req.category {
+        cfg.category = cat;
+    }
+    if let Some(strat) = req.strategy {
+        cfg.strategy = strat;
+    }
+    if let Some(syms) = req.symbols {
+        let cleaned: Vec<String> = syms
+            .into_iter()
+            .map(|s| s.trim().to_uppercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !cleaned.is_empty() {
+            cfg.symbols = cleaned;
+        }
+    }
+    if let Some(interval) = req.interval {
+        cfg.interval = interval;
+    }
+    if let Some(order_usdt) = req.order_usdt {
+        cfg.order_usdt = order_usdt.max(5.0);
+    }
+    if let Some(lev) = req.leverage {
+        cfg.leverage = lev.clamp(1, 50);
+    }
+    if let Some(sl) = req.stop_loss_pct {
+        cfg.stop_loss_pct = sl.clamp(0.2, 50.0);
+    }
+    if let Some(tp) = req.take_profit_pct {
+        cfg.take_profit_pct = tp.clamp(0.2, 200.0);
+    }
+    if let Some(max_pos) = req.max_open_positions {
+        cfg.max_open_positions = max_pos.clamp(1, 20);
+    }
+    if let Some(poll) = req.poll_interval_secs {
+        cfg.poll_interval_secs = poll.clamp(10, 3600);
+    }
+    if let Some(max_cap) = req.max_capital_usdt {
+        cfg.max_capital_usdt = max_cap.max(10.0);
+    }
+    if let Some(max_loss) = req.max_daily_loss_usdt {
+        cfg.max_daily_loss_usdt = max_loss.max(1.0);
+    }
+    if let Some(k) = req.demo_api_key {
+        if !k.trim().is_empty() {
+            cfg.demo_api_key = k.trim().to_string();
+        }
+    }
+    if let Some(s) = req.demo_api_secret {
+        if !s.trim().is_empty() {
+            cfg.demo_api_secret = s.trim().to_string();
+        }
+    }
+    if let Some(k) = req.testnet_api_key {
+        if !k.trim().is_empty() {
+            cfg.testnet_api_key = k.trim().to_string();
+        }
+    }
+    if let Some(s) = req.testnet_api_secret {
+        if !s.trim().is_empty() {
+            cfg.testnet_api_secret = s.trim().to_string();
+        }
+    }
+    if let Some(k) = req.live_api_key {
+        if !k.trim().is_empty() {
+            cfg.live_api_key = k.trim().to_string();
+        }
+    }
+    if let Some(s) = req.live_api_secret {
+        if !s.trim().is_empty() {
+            cfg.live_api_secret = s.trim().to_string();
+        }
+    }
+    if let Some(t) = req.telegram_bot_token {
+        if !t.trim().is_empty() {
+            cfg.telegram_bot_token = t.trim().to_string();
+        }
+    }
+    if let Some(c) = req.telegram_chat_id {
+        if !c.trim().is_empty() {
+            cfg.telegram_chat_id = c.trim().to_string();
+        }
+    }
+    if let Some(p) = req.dashboard_password {
+        cfg.dashboard_password = p.trim().to_string();
+    }
+
+    if let Err(e) = cfg.save() {
+        return Err(api_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Gagal simpan config: {}", e),
+        ));
+    }
+
+    let view = cfg.to_public_view();
+    let mode_label = cfg.mode.label();
+    let strat_name = cfg.strategy.display_name();
+    drop(cfg);
+
+    state
+        .push_log(
+            "INFO",
+            format!("Config diperbarui: Mode {} | Strategi {}", mode_label, strat_name),
+        )
+        .await;
+
+    Ok(Json(json!({ "ok": true, "config": view })))
+}
+
+async fn start_bot(State(state): State<Arc<AppState>>) -> ApiResult {
+    let cfg = state.config.read().await;
+    if !cfg.has_active_credentials() {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "API Key {} belum diisi! Buka tab Settings dulu.",
+                cfg.mode.label()
+            ),
+        ));
+    }
+    let mode_label = cfg.mode.label();
+    let strat = cfg.strategy.display_name();
+    drop(cfg);
+
+    state.running.store(true, Ordering::Relaxed);
+    let msg = format!("Bot STARTED [Mode {} | {}]", mode_label, strat);
+    state.push_log("SUCCESS", &msg).await;
+    state.notify_telegram(&msg).await;
+
+    Ok(Json(json!({ "ok": true, "running": true })))
+}
+
+async fn stop_bot(State(state): State<Arc<AppState>>) -> ApiResult {
+    state.running.store(false, Ordering::Relaxed);
+    let msg = "Bot STOPPED oleh user.";
+    state.push_log("WARN", msg).await;
+    state.notify_telegram(msg).await;
+    Ok(Json(json!({ "ok": true, "running": false })))
+}
+
+async fn post_test_telegram(State(state): State<Arc<AppState>>) -> ApiResult {
+    let has_tg = {
+        let cfg = state.config.read().await;
+        cfg.has_telegram()
+    };
+    if !has_tg {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "Telegram Bot Token / Chat ID belum diisi di Settings.",
+        ));
+    }
+    state
+        .notify_telegram("Tes notifikasi berhasil! Bot siap melapor ke iPhone kamu.")
+        .await;
+    Ok(Json(json!({ "ok": true, "message": "Notifikasi tes terkirim ke Telegram!" })))
+}
+
+async fn get_account(State(state): State<Arc<AppState>>) -> ApiResult {
+    let (client, cfg) = state.build_client().await;
+    if !cfg.has_active_credentials() {
+        return Ok(Json(json!({
+            "ok": true,
+            "connected": false,
+            "mode": cfg.mode,
+            "message": format!("Belum ada API Key {}. Buka Settings untuk menghubungkan akun Bybit.", cfg.mode.label()),
+        })));
+    }
+
+    let wallet = client
+        .get_wallet_balance()
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("{:#}", e)))?;
+
+    let positions = client
+        .get_positions(cfg.category)
+        .await
+        .unwrap_or_default();
+
+    Ok(Json(json!({
+        "ok": true,
+        "connected": true,
+        "mode": cfg.mode,
+        "category": cfg.category,
+        "wallet": wallet,
+        "positions": positions,
+    })))
+}
+
+#[derive(Serialize)]
+struct MarketRow {
+    symbol: String,
+    price: f64,
+    change_24h_pct: f64,
+    signal: strategies::StrategySignal,
+}
+
+async fn get_market(State(state): State<Arc<AppState>>) -> ApiResult {
+    let (client, cfg) = state.build_client().await;
+    let mut rows = Vec::new();
+
+    for sym in &cfg.symbols {
+        let ticker = client.get_ticker(cfg.category, sym).await;
+        let candles = client.get_klines(cfg.category, sym, &cfg.interval, 120).await;
+
+        if let (Ok(t), Ok(c)) = (ticker, candles) {
+            let sig = evaluate_strategy(cfg.strategy, cfg.category, &c);
+            rows.push(MarketRow {
+                symbol: t.symbol,
+                price: t.last_price,
+                change_24h_pct: (t.price_24h_pcnt * 100.0).round() / 100.0,
+                signal: sig,
+            });
+        }
+    }
+
+    Ok(Json(json!({
+        "ok": true,
+        "category": cfg.category,
+        "interval": cfg.interval,
+        "strategy": cfg.strategy.display_name(),
+        "items": rows,
+    })))
+}
+
+#[derive(Deserialize)]
+struct BacktestRequest {
+    symbol: String,
+    strategy: StrategyKind,
+    category: MarketCategory,
+    interval: String,
+    candles: Option<usize>,
+    initial_capital: Option<f64>,
+    order_usdt: Option<f64>,
+    leverage: Option<u32>,
+    stop_loss_pct: Option<f64>,
+    take_profit_pct: Option<f64>,
+}
+
+async fn post_backtest(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<BacktestRequest>,
+) -> ApiResult {
+    let (client, cfg) = state.build_client().await;
+    let limit = req.candles.unwrap_or(500).clamp(100, 1000);
+
+    let candles = client
+        .get_klines(req.category, &req.symbol, &req.interval, limit)
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("Gagal ambil data historis: {}", e)))?;
+
+    let result = run_backtest(
+        &req.symbol,
+        req.strategy,
+        req.category,
+        &req.interval,
+        &candles,
+        req.initial_capital.unwrap_or(1000.0).max(10.0),
+        req.order_usdt.unwrap_or(cfg.order_usdt).max(5.0),
+        req.leverage.unwrap_or(cfg.leverage).clamp(1, 50),
+        req.stop_loss_pct.unwrap_or(cfg.stop_loss_pct).clamp(0.2, 50.0),
+        req.take_profit_pct.unwrap_or(cfg.take_profit_pct).clamp(0.2, 200.0),
+    );
+
+    Ok(Json(json!({
+        "ok": true,
+        "result": result,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ManualOrderRequest {
+    symbol: String,
+    side: String,
+    order_usdt: Option<f64>,
+}
+
+async fn post_manual_order(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ManualOrderRequest>,
+) -> ApiResult {
+    let (client, cfg) = state.build_client().await;
+    let ticker = client
+        .get_ticker(cfg.category, &req.symbol)
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+
+    let amount = req.order_usdt.unwrap_or(cfg.order_usdt).max(5.0);
+
+    let res = client
+        .place_market_order(
+            cfg.category,
+            &req.symbol,
+            &req.side,
+            amount,
+            ticker.last_price,
+            cfg.stop_loss_pct,
+            cfg.take_profit_pct,
+            cfg.leverage,
+        )
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+
+    let msg = format!(
+        "[MANUAL {}] {} {} ${:.2} @ ${:.2}",
+        cfg.mode.label(),
+        req.side.to_uppercase(),
+        req.symbol.to_uppercase(),
+        amount,
+        ticker.last_price
+    );
+    state.push_log("TRADE", &msg).await;
+    state.notify_telegram(&msg).await;
+
+    Ok(Json(json!({ "ok": true, "order": res })))
+}
+
+#[derive(Deserialize)]
+struct ClosePositionRequest {
+    symbol: String,
+    side: String,
+    size: f64,
+}
+
+async fn post_close_position(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ClosePositionRequest>,
+) -> ApiResult {
+    let (client, cfg) = state.build_client().await;
+    let res = client
+        .close_linear_position(&req.symbol, &req.side, req.size)
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+
+    let msg = format!("[{}] Posisi {} ditutup manual.", cfg.mode.label(), req.symbol);
+    state.push_log("SUCCESS", &msg).await;
+    state.notify_telegram(&msg).await;
+
+    Ok(Json(json!({ "ok": true, "order": res })))
+}
