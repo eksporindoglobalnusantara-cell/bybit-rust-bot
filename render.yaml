@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: bybit-rust-bot
+    runtime: docker
+    region: singapore
+    plan: free
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: AUTO_START
+        value: "true"
+      - key: DASHBOARD_PASSWORD
+        sync: false
+      - key: BYBIT_DEMO_API_KEY
+        sync: false
+      - key: BYBIT_DEMO_API_SECRET
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false

@@ -1,0 +1,15 @@
+services:
+  bybit-bot:
+    build: .
+    container_name: bybit-rust-bot
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      # Ganti password dashboard sebelum deploy ke VPS publik!
+      - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - ./bot_config.json:/app/bot_config.json
