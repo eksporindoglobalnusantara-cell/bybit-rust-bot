@@ -1,5 +1,5 @@
 # Multi-stage Rust build for Linux VPS (recommended region: Singapore / Tokyo / Europe)
-FROM rust:1.83-slim-bookworm AS builder
+FROM rust:1.87-slim-bookworm AS builder
 
 RUN apt-get update && apt-get install -y pkg-config && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
