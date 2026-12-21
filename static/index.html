@@ -2,168 +2,177 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="BybitBot" />
   <meta name="theme-color" content="#0b0f19" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <title>Bybit Rust Trading Bot</title>
+  <title>Bybit Rust Trading Bot — Demo</title>
   <style>
     :root {
-      --bg: #0b0f19;
-      --card: #131a2a;
-      --card-border: #1f2a44;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --green: #10b981;
-      --red: #ef4444;
-      --amber: #f59e0b;
-      --blue: #3b82f6;
+      --bg:#0b0f19; --card:#131a2a; --card-border:#1f2a44; --text:#f1f5f9;
+      --muted:#94a3b8; --green:#10b981; --red:#ef4444; --amber:#f59e0b; --blue:#3b82f6;
       --safe-top: env(safe-area-inset-top, 12px);
       --safe-bottom: env(safe-area-inset-bottom, 16px);
     }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
     body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      padding-top: calc(var(--safe-top) + 56px);
-      padding-bottom: calc(var(--safe-bottom) + 76px);
-      min-height: 100vh;
+      margin:0; background:var(--bg); color:var(--text);
+      font-family:-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      padding-top:calc(var(--safe-top) + 56px);
+      padding-bottom:calc(var(--safe-bottom) + 82px);
+      min-height:100vh;
     }
     header {
-      position: fixed;
-      top: 0; left: 0; right: 0;
-      padding: calc(var(--safe-top) + 8px) 16px 10px;
-      background: rgba(11, 15, 25, 0.88);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border-bottom: 1px solid var(--card-border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      z-index: 50;
+      position:fixed; top:0; left:0; right:0; z-index:50;
+      padding:calc(var(--safe-top) + 8px) 16px 10px;
+      background:rgba(11,15,25,.9); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+      border-bottom:1px solid var(--card-border);
+      display:flex; align-items:center; justify-content:space-between; gap:10px;
     }
-    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
-    .badge {
-      font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
-      letter-spacing: 0.4px; text-transform: uppercase;
-    }
-    .badge-demo { background: rgba(245, 158, 11, 0.18); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.4); }
-    .badge-live { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.55); }
-    .badge-buy { background: rgba(16, 185, 129, 0.18); color: var(--green); }
-    .badge-sell { background: rgba(239, 68, 68, 0.18); color: var(--red); }
-    .badge-hold { background: rgba(148, 163, 184, 0.16); color: var(--muted); }
+    .brand { font-weight:700; font-size:16px; white-space:nowrap; }
+    .badge { font-size:11px; font-weight:700; padding:4px 10px; border-radius:999px; letter-spacing:.4px; text-transform:uppercase; white-space:nowrap; }
+    .badge-demo { background:rgba(245,158,11,.18); color:var(--amber); border:1px solid rgba(245,158,11,.4); }
+    .badge-live { background:rgba(239,68,68,.22); color:#fca5a5; border:1px solid rgba(239,68,68,.55); }
+    .badge-buy  { background:rgba(16,185,129,.18); color:var(--green); }
+    .badge-sell { background:rgba(239,68,68,.18); color:var(--red); }
+    .badge-hold { background:rgba(148,163,184,.16); color:var(--muted); }
+    .badge-warn { background:rgba(245,158,11,.18); color:var(--amber); }
 
-    .container { max-width: 680px; margin: 0 auto; padding: 12px 14px; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--card-border);
-      border-radius: 16px;
-      padding: 15px;
-      margin-bottom: 12px;
-    }
+    .container { max-width:1280px; margin:0 auto; padding:12px 14px; }
+    .card { background:var(--card); border:1px solid var(--card-border); border-radius:16px; padding:15px; margin-bottom:12px; }
     .card-title {
-      font-size: 12px; font-weight: 700; color: var(--muted);
-      text-transform: uppercase; letter-spacing: 0.6px;
-      margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
+      font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.6px;
+      margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;
     }
-    .big-num { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
-    .sub-row { display: flex; gap: 16px; margin-top: 8px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
-    .pos { color: var(--green); }
-    .neg { color: var(--red); }
+    .big-num { font-size:28px; font-weight:800; letter-spacing:-.5px; }
+    .pos { color:var(--green); } .neg { color:var(--red); } .muted { color:var(--muted); }
+    .reason { font-size:12px; color:var(--muted); margin-top:3px; line-height:1.45; }
+    .sym { font-weight:700; font-size:15px; }
 
-    .btn {
-      width: 100%; border: none; border-radius: 12px; padding: 13px 16px;
-      font-size: 15px; font-weight: 700; cursor: pointer; transition: opacity 0.15s, transform 0.1s;
+    .btn { width:100%; border:none; border-radius:12px; padding:13px 16px; font-size:15px; font-weight:700; cursor:pointer; transition:opacity .15s, transform .1s; }
+    .btn:active { transform:scale(.98); }
+    .btn:disabled { opacity:.45; cursor:not-allowed; }
+    .btn-green { background:var(--green); color:#052e16; }
+    .btn-red { background:var(--red); color:#fff; }
+    .btn-blue { background:var(--blue); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--card-border); color:var(--text); }
+    .btn-sm { width:auto; padding:7px 12px; font-size:12px; border-radius:9px; }
+
+    .grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .grid-3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
+    .summary-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:12px; }
+    .stat-box { background:rgba(255,255,255,.03); border:1px solid var(--card-border); border-radius:12px; padding:10px; min-width:0; }
+    .stat-label { font-size:11px; color:var(--muted); }
+    .stat-val { font-size:16px; font-weight:700; margin-top:3px; overflow-wrap:anywhere; }
+
+    .chart-layout { display:grid; grid-template-columns:1fr; gap:12px; }
+    .chart-layout > .card { margin-bottom:0; }
+    .chart-wrap { margin-bottom:12px; }
+    #priceCanvas { width:100%; height:320px; display:block; border-radius:10px; background:#0b0f19; }
+    #equityCanvas { width:100%; height:190px; display:block; border-radius:10px; background:#0b0f19; }
+    .legend { display:flex; gap:12px; flex-wrap:wrap; font-size:11px; color:var(--muted); margin-top:8px; }
+    .legend i { display:inline-block; width:14px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
+    .chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+    .chip {
+      background:transparent; border:1px solid var(--card-border); color:var(--muted);
+      border-radius:999px; padding:6px 12px; font-size:12px; font-weight:700; cursor:pointer;
     }
-    .btn:active { transform: scale(0.98); }
-    .btn-green { background: var(--green); color: #052e16; }
-    .btn-red { background: var(--red); color: #fff; }
-    .btn-blue { background: var(--blue); color: #fff; }
-    .btn-outline { background: transparent; border: 1px solid var(--card-border); color: var(--text); }
-    .btn-sm { width: auto; padding: 7px 12px; font-size: 12px; border-radius: 9px; }
+    .chip.active { color:var(--amber); border-color:rgba(245,158,11,.55); background:rgba(245,158,11,.12); }
 
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-    .stat-box {
-      background: rgba(255,255,255,0.03); border: 1px solid var(--card-border);
-      border-radius: 12px; padding: 10px;
+    .kv { display:flex; justify-content:space-between; gap:14px; padding:8px 0; border-bottom:1px solid rgba(255,255,255,.05); font-size:13px; }
+    .kv:last-of-type { border-bottom:none; }
+    .kv .k { color:var(--muted); }
+    .kv .v { font-weight:700; text-align:right; overflow-wrap:anywhere; }
+
+    .table-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; margin:0 -15px; padding:0 15px; }
+    table { border-collapse:collapse; width:100%; min-width:860px; font-size:13px; }
+    table.compact { min-width:680px; }
+    th { text-align:right; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.4px; font-weight:700; padding:8px 10px; border-bottom:1px solid var(--card-border); white-space:nowrap; }
+    td { text-align:right; padding:11px 10px; border-bottom:1px solid rgba(255,255,255,.05); white-space:nowrap; vertical-align:middle; }
+    th:first-child, td:first-child { text-align:left; padding-left:2px; }
+    tbody tr:last-child td { border-bottom:none; }
+    tr.bot-row { cursor:pointer; }
+    tr.bot-row:hover td { background:rgba(255,255,255,.03); }
+    tr.bot-row.selected td { background:rgba(245,158,11,.07); }
+    .pair-sub { font-size:11px; color:var(--muted); margin-top:2px; white-space:normal; max-width:210px; }
+
+    .list-item { display:flex; justify-content:space-between; align-items:center; padding:11px 0; border-bottom:1px solid rgba(255,255,255,.05); gap:10px; }
+    .list-item:last-child { border-bottom:none; padding-bottom:0; }
+    .alert-red {
+      color:#fca5a5; background:rgba(239,68,68,.12); border:1px solid rgba(239,68,68,.45);
+      border-radius:9px; padding:7px 9px; font-size:12px; font-weight:700; margin-top:7px; line-height:1.4;
     }
-    .stat-label { font-size: 11px; color: var(--muted); }
-    .stat-val { font-size: 16px; font-weight: 700; margin-top: 3px; }
-
-    .list-item {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,0.05);
-      gap: 10px;
+    .hint {
+      font-size:12px; color:var(--muted); background:rgba(59,130,246,.1);
+      border:1px solid rgba(59,130,246,.25); border-radius:10px; padding:10px; line-height:1.5; margin-top:8px;
     }
-    .list-item:last-child { border-bottom: none; padding-bottom: 0; }
-    .sym { font-weight: 700; font-size: 15px; }
-    .reason { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.35; }
+    .hint-amber { background:rgba(245,158,11,.09); border-color:rgba(245,158,11,.3); }
 
-    label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 5px; font-weight: 600; }
+    .news-item { padding:10px 0; border-bottom:1px solid rgba(255,255,255,.05); }
+    .news-item:last-child { border-bottom:none; padding-bottom:0; }
+    .news-item a { color:var(--text); text-decoration:none; font-size:13.5px; font-weight:600; line-height:1.4; }
+    .news-item a:hover { text-decoration:underline; }
+    .news-meta { display:flex; gap:8px; align-items:center; margin-top:4px; font-size:11px; color:var(--muted); flex-wrap:wrap; }
+
+    label { display:block; font-size:12px; color:var(--muted); margin:10px 0 5px; font-weight:600; }
     input, select {
-      width: 100%; background: #0b0f19; border: 1px solid var(--card-border);
-      color: var(--text); border-radius: 10px; padding: 11px 12px; font-size: 14px;
-      outline: none;
+      width:100%; background:#0b0f19; border:1px solid var(--card-border); color:var(--text);
+      border-radius:10px; padding:11px 12px; font-size:14px; outline:none;
     }
-    input:focus, select:focus { border-color: var(--blue); }
+    input:focus, select:focus { border-color:var(--blue); }
+    input:disabled, select:disabled { opacity:.5; }
 
     .tab-bar {
-      position: fixed; bottom: 0; left: 0; right: 0;
-      padding: 8px 10px calc(var(--safe-bottom) + 4px);
-      background: rgba(11, 15, 25, 0.94);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border-top: 1px solid var(--card-border);
-      display: grid; grid-template-columns: repeat(4, 1fr);
-      z-index: 50;
+      position:fixed; bottom:0; left:0; right:0; z-index:50;
+      padding:8px 10px calc(var(--safe-bottom) + 4px);
+      background:rgba(11,15,25,.94); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px);
+      border-top:1px solid var(--card-border);
+      display:grid; grid-template-columns:repeat(4,1fr);
     }
-    .tab-btn {
-      background: none; border: none; color: var(--muted);
-      display: flex; flex-direction: column; align-items: center; gap: 3px;
-      font-size: 11px; font-weight: 600; cursor: pointer; padding: 4px;
-    }
-    .tab-btn.active { color: var(--amber); }
-    .tab-icon { font-size: 19px; }
+    .tab-btn { background:none; border:none; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:3px; font-size:11px; font-weight:600; cursor:pointer; padding:4px; }
+    .tab-btn.active { color:var(--amber); }
+    .tab-icon { font-size:19px; }
+    .page { display:none; } .page.active { display:block; }
+    .narrow { max-width:680px; margin:0 auto; }
 
-    .page { display: none; }
-    .page.active { display: block; }
-
-    .log-box {
-      max-height: 220px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, monospace;
-      font-size: 11.5px; line-height: 1.5;
-    }
-    .log-line { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.04); }
-    .log-time { color: var(--muted); margin-right: 6px; }
-    .log-TRADE, .log-SUCCESS { color: var(--green); }
-    .log-ERROR { color: var(--red); }
-    .log-WARN { color: var(--amber); }
+    .log-box { max-height:260px; overflow-y:auto; font-family:ui-monospace, SFMono-Regular, monospace; font-size:11.5px; line-height:1.5; }
+    .log-line { padding:4px 0; border-bottom:1px solid rgba(255,255,255,.04); overflow-wrap:anywhere; }
+    .log-time { color:var(--muted); margin-right:6px; }
+    .log-TRADE, .log-SUCCESS { color:var(--green); }
+    .log-ERROR { color:var(--red); }
+    .log-WARN { color:var(--amber); }
 
     .toast {
-      position: fixed; top: calc(var(--safe-top) + 64px); left: 50%; transform: translateX(-50%);
-      background: #1e293b; border: 1px solid var(--card-border); color: #fff;
-      padding: 10px 16px; border-radius: 12px; font-size: 13px; font-weight: 600;
-      z-index: 100; display: none; box-shadow: 0 10px 25px rgba(0,0,0,0.45);
-      max-width: 90%; text-align: center;
+      position:fixed; top:calc(var(--safe-top) + 64px); left:50%; transform:translateX(-50%);
+      background:#1e293b; border:1px solid var(--card-border); color:#fff;
+      padding:10px 16px; border-radius:12px; font-size:13px; font-weight:600;
+      z-index:100; display:none; box-shadow:0 10px 25px rgba(0,0,0,.45);
+      max-width:90%; text-align:center;
     }
-    canvas { width: 100%; height: 170px; display: block; border-radius: 10px; background: #0b0f19; }
-    .hint {
-      font-size: 12px; color: var(--muted); background: rgba(59, 130, 246, 0.1);
-      border: 1px solid rgba(59, 130, 246, 0.25); border-radius: 10px; padding: 10px;
-      line-height: 1.45; margin-top: 8px;
+
+    @media (min-width:760px) {
+      .summary-grid { grid-template-columns:repeat(4,1fr); }
+      #priceCanvas { height:400px; }
+      .tab-bar { left:50%; right:auto; transform:translateX(-50%); width:560px; border:1px solid var(--card-border); border-bottom:none; border-radius:18px 18px 0 0; }
+    }
+    @media (min-width:980px) {
+      .chart-layout { grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr); align-items:start; }
+      .two-col { display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:start; }
+      .two-col > .card { margin-bottom:12px; }
+    }
+    @media (max-width:420px) {
+      .grid-3 { grid-template-columns:1fr 1fr; }
+      .big-num { font-size:24px; }
+      #priceCanvas { height:290px; }
     }
   </style>
 </head>
 <body>
   <header>
-    <div class="brand">
-      <span>🦀 Bybit Rust Bot</span>
-    </div>
+    <div class="brand">🦀 Bybit Rust Bot</div>
     <div style="display:flex; gap:6px; align-items:center;">
       <span id="hdrMode" class="badge badge-demo">DEMO</span>
       <span id="hdrRun" class="badge badge-hold">STOPPED</span>
@@ -173,314 +182,411 @@
   <div id="toast" class="toast"></div>
 
   <!-- VPS PASSWORD LOCK SCREEN -->
-  <div id="lockScreen" style="display:none; position:fixed; inset:0; background:rgba(11,15,25,0.97); z-index:200; align-items:center; justify-content:center; padding:24px;">
+  <div id="lockScreen" style="display:none; position:fixed; inset:0; background:rgba(11,15,25,.97); z-index:200; align-items:center; justify-content:center; padding:24px;">
     <div class="card" style="width:100%; max-width:360px; text-align:center;">
       <div style="font-size:36px; margin-bottom:8px;">🔒</div>
       <div style="font-size:18px; font-weight:800; margin-bottom:6px;">Bybit Bot Terkunci</div>
       <div class="reason" style="margin-bottom:14px;">Masukkan password dashboard untuk membuka kontrol bot.</div>
-      <input id="lockPassInput" type="password" placeholder="Password Dashboard" onkeydown="if(event.key==='Enter') unlockDashboard()" />
+      <input id="lockPassInput" type="password" placeholder="Password Dashboard" autocomplete="current-password" onkeydown="if(event.key==='Enter') unlockDashboard()" />
       <button class="btn btn-blue" style="margin-top:12px;" onclick="unlockDashboard()">Buka Dashboard</button>
     </div>
   </div>
 
   <div class="container">
-    <!-- PAGE 1: DASHBOARD -->
+    <!-- ================= DASHBOARD ================= -->
     <section id="page-home" class="page active">
+
       <div class="card">
         <div class="card-title">
-          <span>Saldo Akun Bybit</span>
-          <span id="accCatBadge" style="color:var(--amber)">FUTURES</span>
+          <span>Saldo Akun Bybit Demo</span>
+          <span id="accCatBadge" style="color:var(--amber)">—</span>
         </div>
-        <div id="walletEquity" class="big-num">$0.00</div>
-        <div class="sub-row">
-          <span>Tersedia: <strong id="walletAvail">$0.00</strong></span>
-          <span>Unrealized PnL: <strong id="walletPnl">$0.00</strong></span>
+        <div id="walletEquity" class="big-num">—</div>
+        <div class="summary-grid">
+          <div class="stat-box"><div class="stat-label">Saldo tersedia</div><div id="walletAvail" class="stat-val">—</div></div>
+          <div class="stat-box"><div class="stat-label">PnL berjalan (unrealized)</div><div id="walletPnl" class="stat-val">—</div></div>
+          <div class="stat-box"><div class="stat-label">Trade hari ini</div><div id="tradesToday" class="stat-val">—</div></div>
+          <div class="stat-box"><div class="stat-label">Batas rugi harian</div><div id="dailyLossState" class="stat-val">—</div></div>
         </div>
+        <div id="dailyLossAlert" class="alert-red" style="display:none;">Batas rugi harian terpicu — bot berhenti membuka entry baru hari ini.</div>
         <div id="accHint" class="hint" style="display:none;"></div>
+        <div class="reason" style="margin-top:10px;">Mode demo: saldo virtual Bybit, bukan uang asli. Mode live terkunci.</div>
       </div>
 
       <div class="card">
         <div class="card-title">
           <span>Kontrol Auto-Trading</span>
-          <span id="activeStratLabel">-</span>
+          <span id="activeStratLabel">—</span>
         </div>
         <div class="grid-2">
           <button id="btnStart" class="btn btn-green" onclick="toggleBot(true)">▶ Start Bot</button>
           <button id="btnStop" class="btn btn-red" onclick="toggleBot(false)">■ Stop Bot</button>
         </div>
+        <div id="botMeta" class="reason" style="margin-top:8px;"></div>
       </div>
 
+      <!-- CHART + DETAIL -->
+      <div class="chart-wrap">
+        <div class="chart-layout">
+          <div class="card">
+            <div class="card-title">
+              <span id="chartTitle">Chart</span>
+              <span id="chartTf">—</span>
+            </div>
+            <div id="symbolChips" class="chips"></div>
+            <canvas id="priceCanvas"></canvas>
+            <div class="legend">
+              <span><i style="background:#f59e0b"></i>EMA 9</span>
+              <span><i style="background:#3b82f6"></i>EMA 21</span>
+              <span><i style="background:#a855f7"></i>EMA 50</span>
+              <span><i style="background:rgba(16,185,129,.8)"></i>Level grid di bawah harga</span>
+              <span><i style="background:rgba(239,68,68,.8)"></i>Level grid di atas harga</span>
+            </div>
+            <div id="chartSignal" class="reason" style="margin-top:10px;">Memuat chart…</div>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>Detail Bot</span><span id="detailPairBadge">—</span></div>
+            <div id="botDetail"><div class="reason">Belum ada data — pilih pair atau tunggu chart termuat.</div></div>
+            <div class="hint hint-amber">
+              Jujur soal grid: level di chart adalah <strong>rencana/preview demo</strong>, bukan order grid yang terpasang di Bybit.
+              Eksekusi otomatis saat ini memakai strategi sinyal (EMA/RSI) dengan maksimal 1 posisi per simbol, lengkap SL/TP.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TABEL BOTS -->
       <div class="card">
         <div class="card-title">
-          <span>Posisi Aktif</span>
+          <span>Bots</span>
           <button class="btn btn-outline btn-sm" onclick="refreshAll()">↻ Refresh</button>
         </div>
-        <div id="positionsList"><div class="reason">Tidak ada posisi terbuka.</div></div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Pair</th><th>Value</th><th>Change 24h</th><th>Bot profit</th>
+                <th>Avg daily</th><th>Transactions</th><th>RSI</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="botsTableBody">
+              <tr><td colspan="8" class="muted" style="text-align:left;">Memuat data Bybit…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="botsNote" class="reason" style="margin-top:8px;">
+          Ketuk baris pair untuk melihat chart-nya. “—” artinya data memang belum ada/tidak tersedia, bukan nol.
+        </div>
       </div>
 
+      <!-- BERITA & SENTIMEN -->
       <div class="card">
         <div class="card-title">
-          <span>Sinyal Market Live</span>
-          <span id="marketTf">-</span>
+          <span>Berita &amp; Sentimen</span>
+          <span id="newsRiskBadge" class="badge badge-hold">—</span>
         </div>
-        <div id="marketList"><div class="reason">Memuat data Bybit...</div></div>
+        <div id="newsGate" class="reason">Memuat berita…</div>
+        <div id="newsList"></div>
+        <div class="hint">
+          Catatan jujur: sentimen ini klasifikasi kata kunci yang kasar dari RSS publik, bisa salah baca konteks.
+          Berita di sini hanya berfungsi sebagai <strong>rem entry</strong> saat kondisi buruk — bukan sinyal beli, dan bukan jaminan apa pun.
+        </div>
+        <div id="newsFetched" class="reason"></div>
       </div>
 
+      <div class="two-col">
+        <div class="card">
+          <div class="card-title"><span>Posisi Aktif</span></div>
+          <div id="positionsList"><div class="reason">Belum ada data.</div></div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>Log Aktivitas Bot</span></div>
+          <div id="logsList" class="log-box"><div class="reason">Belum ada log.</div></div>
+        </div>
+      </div>
+
+      <!-- RIWAYAT -->
       <div class="card">
-        <div class="card-title"><span>Log Aktivitas Bot</span></div>
-        <div id="logsList" class="log-box"></div>
+        <div class="card-title"><span>Riwayat Trade Tertutup</span></div>
+        <div id="historyBody"><div class="reason">Memuat riwayat…</div></div>
       </div>
     </section>
 
-    <!-- PAGE 2: BACKTEST -->
+    <!-- ================= BACKTEST ================= -->
     <section id="page-backtest" class="page">
-      <div class="card">
-        <div class="card-title"><span>Uji Profit Strategi (Data Historis Asli Bybit)</span></div>
-        <div class="grid-2">
-          <div>
-            <label>Pair / Koin</label>
-            <input id="btSymbol" value="BTCUSDT" placeholder="BTCUSDT" />
+      <div class="narrow">
+        <div class="card">
+          <div class="card-title"><span>Backtest Strategi</span></div>
+          <div class="hint hint-amber" style="margin-top:0;">
+            Ini <strong>simulasi data historis, bukan jaminan profit</strong>. Hasil masa lalu tidak menjamin hasil ke depan;
+            fee, slippage, dan kondisi market nyata bisa berbeda.
           </div>
-          <div>
-            <label>Market</label>
-            <select id="btCategory">
-              <option value="linear">Futures (USDT Perp)</option>
-              <option value="spot">Spot</option>
-            </select>
+          <div class="grid-2">
+            <div>
+              <label>Pair / Koin</label>
+              <input id="btSymbol" value="BTCUSDT" placeholder="BTCUSDT" />
+            </div>
+            <div>
+              <label>Market</label>
+              <select id="btCategory">
+                <option value="linear">Futures (USDT Perp)</option>
+                <option value="spot">Spot</option>
+              </select>
+            </div>
           </div>
+          <label>Strategi</label>
+          <select id="btStrategy">
+            <option value="smart_value_dca">Smart Value DCA</option>
+            <option value="trend_ema" selected>Trend Following (EMA 9/21/50)</option>
+            <option value="mean_reversion_rsi_bb">Mean Reversion (RSI + Bollinger Bands)</option>
+          </select>
+          <div class="grid-3">
+            <div>
+              <label>Timeframe</label>
+              <select id="btInterval">
+                <option value="5">5m</option>
+                <option value="15" selected>15m</option>
+                <option value="60">1 Jam</option>
+                <option value="240">4 Jam</option>
+                <option value="D">1 Hari</option>
+              </select>
+            </div>
+            <div>
+              <label>Modal Awal ($)</label>
+              <input id="btCapital" type="number" value="1000" />
+            </div>
+            <div>
+              <label>Order ($)</label>
+              <input id="btOrder" type="number" value="100" />
+            </div>
+          </div>
+          <div class="grid-3">
+            <div>
+              <label>Leverage (1-3x)</label>
+              <input id="btLev" type="number" value="3" min="1" max="3" step="1" />
+            </div>
+            <div>
+              <label>Stop Loss (%)</label>
+              <input id="btSl" type="number" step="0.5" value="2.0" />
+            </div>
+            <div>
+              <label>Take Profit (%)</label>
+              <input id="btTp" type="number" step="0.5" value="4.0" />
+            </div>
+          </div>
+          <button class="btn btn-blue" style="margin-top:14px;" onclick="runBacktestUI()">🧪 Jalankan Backtest</button>
         </div>
-        <label>Strategi</label>
-        <select id="btStrategy">
-          <option value="smart_value_dca">Smart Value DCA (Ala Warren Buffett)</option>
-          <option value="trend_ema" selected>Trend Following (EMA 9/21/50)</option>
-          <option value="mean_reversion_rsi_bb">Mean Reversion (RSI + Bollinger Bands)</option>
-        </select>
-        <div class="grid-3">
-          <div>
-            <label>Timeframe</label>
-            <select id="btInterval">
-              <option value="5">5m</option>
-              <option value="15" selected>15m</option>
-              <option value="60">1 Jam</option>
-              <option value="240">4 Jam</option>
-              <option value="D">1 Hari</option>
-            </select>
-          </div>
-          <div>
-            <label>Modal Awal ($)</label>
-            <input id="btCapital" type="number" value="1000" />
-          </div>
-          <div>
-            <label>Order ($)</label>
-            <input id="btOrder" type="number" value="100" />
-          </div>
-        </div>
-        <div class="grid-3">
-          <div>
-            <label>Leverage (x)</label>
-            <input id="btLev" type="number" value="3" />
-          </div>
-          <div>
-            <label>Stop Loss (%)</label>
-            <input id="btSl" type="number" step="0.5" value="2.0" />
-          </div>
-          <div>
-            <label>Take Profit (%)</label>
-            <input id="btTp" type="number" step="0.5" value="4.0" />
-          </div>
-        </div>
-        <button class="btn btn-blue" style="margin-top:14px;" onclick="runBacktestUI()">🧪 Jalankan Backtest Sekarang</button>
-      </div>
 
-      <div id="btResultCard" class="card" style="display:none;">
-        <div class="card-title">
-          <span id="btResTitle">Hasil Backtest</span>
-          <span id="btResCandles"></span>
+        <div id="btResultCard" class="card" style="display:none;">
+          <div class="card-title">
+            <span id="btResTitle">Hasil Backtest</span>
+            <span id="btResCandles"></span>
+          </div>
+          <div class="reason" style="margin-bottom:10px;">Simulasi data historis, bukan jaminan profit.</div>
+          <div class="grid-2" style="margin-bottom:10px;">
+            <div class="stat-box"><div class="stat-label">Total Return (simulasi)</div><div id="btReturn" class="stat-val">—</div></div>
+            <div class="stat-box"><div class="stat-label">Net PnL (simulasi)</div><div id="btPnl" class="stat-val">—</div></div>
+            <div class="stat-box"><div class="stat-label">Win Rate</div><div id="btWinRate" class="stat-val">—</div></div>
+            <div class="stat-box"><div class="stat-label">Max Drawdown</div><div id="btDrawdown" class="stat-val">—</div></div>
+          </div>
+          <canvas id="equityCanvas"></canvas>
+          <div class="card-title" style="margin-top:14px;"><span>Riwayat Trade Simulasi</span></div>
+          <div id="btTrades"></div>
         </div>
-        <div class="grid-2" style="margin-bottom:10px;">
-          <div class="stat-box">
-            <div class="stat-label">Total Return</div>
-            <div id="btReturn" class="stat-val">0%</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">Net PnL</div>
-            <div id="btPnl" class="stat-val">$0</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">Win Rate</div>
-            <div id="btWinRate" class="stat-val">0%</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">Max Drawdown</div>
-            <div id="btDrawdown" class="stat-val">0%</div>
-          </div>
-        </div>
-        <canvas id="equityCanvas" width="600" height="220"></canvas>
-        <div class="card-title" style="margin-top:14px;"><span>Riwayat Trade Simulasi</span></div>
-        <div id="btTrades"></div>
       </div>
     </section>
 
-    <!-- PAGE 3: MANUAL TRADE -->
+    <!-- ================= MANUAL TRADE ================= -->
     <section id="page-trade" class="page">
-      <div class="card">
-        <div class="card-title"><span>Tes Eksekusi Order Manual</span></div>
-        <p class="reason" style="margin-top:0;">Cocok untuk ngetes koneksi API Bybit Demo sebelum menyalakan auto-trading.</p>
-        <label>Pair / Koin</label>
-        <input id="trSymbol" value="BTCUSDT" />
-        <label>Nominal Order (USDT)</label>
-        <input id="trAmount" type="number" value="50" />
-        <div class="grid-2" style="margin-top:14px;">
-          <button class="btn btn-green" onclick="manualOrder('Buy')">BUY / LONG</button>
-          <button class="btn btn-red" onclick="manualOrder('Sell')">SELL / SHORT</button>
+      <div class="narrow">
+        <div class="card">
+          <div class="card-title"><span>Tes Eksekusi Order Manual (Demo)</span></div>
+          <p class="reason" style="margin-top:0;">Untuk ngetes koneksi API Bybit Demo sebelum menyalakan auto-trading. Saldo virtual, bukan uang asli.</p>
+          <label>Pair / Koin</label>
+          <input id="trSymbol" value="BTCUSDT" />
+          <label>Nominal Order (USDT)</label>
+          <input id="trAmount" type="number" value="50" />
+          <div class="grid-2" style="margin-top:14px;">
+            <button class="btn btn-green" onclick="manualOrder('Buy')">BUY / LONG</button>
+            <button class="btn btn-red" onclick="manualOrder('Sell')">SELL / SHORT</button>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- PAGE 4: SETTINGS -->
+    <!-- ================= SETTINGS ================= -->
     <section id="page-settings" class="page">
-      <div class="card">
-        <div class="card-title"><span>Mode Trading & Strategi</span></div>
-        <label>Mode Akun Bybit</label>
-        <select id="cfgMode">
-          <option value="demo">DEMO TRADING (api-demo.bybit.com — Saldo Virtual)</option>
-          <option value="testnet">TESTNET (api-testnet.bybit.com — Sandbox)</option>
-          <option value="live">REAL / LIVE TRADING (api.bybit.com — Uang Asli!)</option>
-        </select>
-
-        <div class="grid-2">
-          <div>
-            <label>Tipe Market</label>
-            <select id="cfgCategory">
-              <option value="linear">Futures (USDT Perp)</option>
-              <option value="spot">Spot</option>
-            </select>
+      <div class="narrow">
+        <div class="card">
+          <div class="card-title"><span>Mode Trading &amp; Strategi</span></div>
+          <label>Mode Akun Bybit</label>
+          <select id="cfgMode">
+            <option value="demo">DEMO TRADING (api-demo.bybit.com — Saldo Virtual)</option>
+            <option value="testnet">TESTNET (api-testnet.bybit.com — Sandbox)</option>
+            <option value="live" id="cfgModeLive">REAL / LIVE TRADING (uang asli)</option>
+          </select>
+          <div id="liveLockNote" class="hint hint-amber" style="display:none;">
+            🔒 Mode live terkunci di backend. Bot ini hanya jalan di demo/testnet sampai kunci itu dibuka manual di server.
           </div>
-          <div>
-            <label>Timeframe</label>
-            <select id="cfgInterval">
-              <option value="5">5 Menit</option>
-              <option value="15">15 Menit</option>
-              <option value="60">1 Jam</option>
-              <option value="240">4 Jam</option>
-              <option value="D">1 Hari</option>
-            </select>
+
+          <div class="grid-2">
+            <div>
+              <label>Tipe Market</label>
+              <select id="cfgCategory">
+                <option value="linear">Futures (USDT Perp)</option>
+                <option value="spot">Spot</option>
+              </select>
+            </div>
+            <div>
+              <label>Timeframe</label>
+              <select id="cfgInterval">
+                <option value="5">5 Menit</option>
+                <option value="15">15 Menit</option>
+                <option value="60">1 Jam</option>
+                <option value="240">4 Jam</option>
+                <option value="D">1 Hari</option>
+              </select>
+            </div>
+          </div>
+
+          <label>Strategi Bot</label>
+          <select id="cfgStrategy">
+            <option value="smart_value_dca">Smart Value DCA</option>
+            <option value="trend_ema">Trend Following (EMA 9/21/50)</option>
+            <option value="mean_reversion_rsi_bb">Mean Reversion (RSI + Bollinger Bands)</option>
+          </select>
+
+          <label>Daftar Koin (pisahkan koma)</label>
+          <input id="cfgSymbols" placeholder="BTCUSDT, ETHUSDT, SOLUSDT" />
+
+          <div class="grid-2">
+            <div>
+              <label>Ukuran Posisi (% modal per posisi)</label>
+              <input id="cfgPositionSizePct" type="number" step="0.5" min="0" />
+            </div>
+            <div>
+              <label>Order per Trade (USDT, cadangan)</label>
+              <input id="cfgOrderUsdt" type="number" />
+            </div>
+          </div>
+          <div id="effectiveOrderNote" class="reason"></div>
+
+          <div class="grid-3">
+            <div>
+              <label>Leverage Futures (1-3x)</label>
+              <input id="cfgLeverage" type="number" min="1" max="3" step="1" />
+            </div>
+            <div>
+              <label>Stop Loss (%)</label>
+              <input id="cfgSl" type="number" step="0.5" />
+            </div>
+            <div>
+              <label>Take Profit (%)</label>
+              <input id="cfgTp" type="number" step="0.5" />
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div>
+              <label>Max Posisi Terbuka</label>
+              <input id="cfgMaxPos" type="number" />
+            </div>
+            <div>
+              <label>Cooldown (menit)</label>
+              <input id="cfgCooldown" type="number" min="0" />
+            </div>
+            <div>
+              <label>Max Trade / Hari</label>
+              <input id="cfgMaxTradesPerDay" type="number" min="0" />
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div>
+              <label>Batas Modal Maks (USDT)</label>
+              <input id="cfgMaxCap" type="number" />
+            </div>
+            <div>
+              <label>Batas Rugi Harian (USDT)</label>
+              <input id="cfgMaxDailyLoss" type="number" />
+            </div>
           </div>
         </div>
 
-        <label>Strategi Bot</label>
-        <select id="cfgStrategy">
-          <option value="smart_value_dca">Smart Value DCA (Ala Warren Buffett)</option>
-          <option value="trend_ema">Trend Following (EMA 9/21/50)</option>
-          <option value="mean_reversion_rsi_bb">Mean Reversion (RSI + Bollinger Bands)</option>
-        </select>
-
-        <label>Daftar Koin (pisahkan koma)</label>
-        <input id="cfgSymbols" placeholder="BTCUSDT, ETHUSDT, SOLUSDT" />
-
-        <div class="grid-2">
-          <div>
-            <label>Order per Trade (USDT)</label>
-            <input id="cfgOrderUsdt" type="number" />
-          </div>
-          <div>
-            <label>Leverage Futures (1-50x)</label>
-            <input id="cfgLeverage" type="number" />
+        <div class="card">
+          <div class="card-title"><span>Rencana Grid (Preview Demo)</span></div>
+          <p class="reason" style="margin-top:0;">Mengatur level yang digambar di chart dan panel detail. Bukan order grid yang terpasang — eksekusi otomatis tetap strategi sinyal, 1 posisi per simbol.</p>
+          <div class="grid-2">
+            <div>
+              <label>Jumlah Level Grid</label>
+              <input id="cfgGridLevels" type="number" min="2" step="1" />
+            </div>
+            <div>
+              <label>Rentang Grid (± % dari harga)</label>
+              <input id="cfgGridRangePct" type="number" step="0.5" min="0" />
+            </div>
           </div>
         </div>
 
-        <div class="grid-3">
-          <div>
-            <label>Stop Loss (%)</label>
-            <input id="cfgSl" type="number" step="0.5" />
-          </div>
-          <div>
-            <label>Take Profit (%)</label>
-            <input id="cfgTp" type="number" step="0.5" />
-          </div>
-          <div>
-            <label>Max Posisi</label>
-            <input id="cfgMaxPos" type="number" />
-          </div>
+        <div class="card">
+          <div class="card-title"><span>Notifikasi Telegram &amp; Keamanan VPS</span></div>
+          <label>Telegram Bot Token (opsional, dari @BotFather) <span id="tgStatus"></span></label>
+          <input id="cfgTgToken" type="password" placeholder="Paste Bot Token (kosongkan jika tidak diubah)" autocomplete="off" />
+          <label>Telegram Chat ID</label>
+          <input id="cfgTgChat" placeholder="Contoh: 123456789" autocomplete="off" />
+          <button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="testTelegram()">📨 Tes Kirim Notif Telegram</button>
+
+          <hr style="border:none; border-top:1px solid var(--card-border); margin:14px 0;" />
+          <label>Password Dashboard (wajib diisi kalau deploy ke VPS!) <span id="passStatus"></span></label>
+          <input id="cfgDashPass" type="password" placeholder="Kosongkan jika tidak pakai password" autocomplete="off" />
         </div>
 
-        <div class="grid-2">
-          <div>
-            <label>Batas Modal Maks (USDT)</label>
-            <input id="cfgMaxCap" type="number" />
+        <div class="card">
+          <div class="card-title"><span>API Keys Bybit (Disimpan di Server Bot)</span></div>
+          <div class="hint" style="margin-top:0; margin-bottom:10px;">
+            Cara bikin Demo API Key: Masuk Bybit → pindah ke <strong>Demo Trading</strong> → <strong>API Management</strong> → Create New Key → centang izin <strong>Unified Trading</strong> (jangan centang Withdraw).
+            Secret tidak pernah ditampilkan lagi di dashboard — kosongkan kolomnya kalau tidak mau mengganti.
           </div>
-          <div>
-            <label>Batas Rugi Harian (USDT)</label>
-            <input id="cfgMaxDailyLoss" type="number" />
-          </div>
-        </div>
-      </div>
 
-      <div class="card">
-        <div class="card-title"><span>Notifikasi Telegram & Keamanan VPS</span></div>
-        <label>Telegram Bot Token (opsional, dari @BotFather) <span id="tgStatus"></span></label>
-        <input id="cfgTgToken" type="password" placeholder="Paste Bot Token (kosongkan jika tidak diubah)" autocomplete="off" />
-        <label>Telegram Chat ID</label>
-        <input id="cfgTgChat" placeholder="Contoh: 123456789" autocomplete="off" />
-        <button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="testTelegram()">📨 Tes Kirim Notif Telegram</button>
+          <label>Demo API Key <span id="demoKeyStatus"></span></label>
+          <input id="cfgDemoKey" placeholder="Paste Demo API Key (kosongkan jika tidak diubah)" autocomplete="off" />
+          <label>Demo API Secret</label>
+          <input id="cfgDemoSecret" type="password" placeholder="Paste Demo API Secret" autocomplete="off" />
 
-        <hr style="border:none; border-top:1px solid var(--card-border); margin:14px 0;" />
-        <label>Password Dashboard (wajib diisi kalau deploy ke VPS!) <span id="passStatus"></span></label>
-        <input id="cfgDashPass" type="password" placeholder="Kosongkan jika tidak pakai password" autocomplete="off" />
-      </div>
+          <hr style="border:none; border-top:1px solid var(--card-border); margin:14px 0;" />
 
-      <div class="card">
-        <div class="card-title"><span>API Keys Bybit (Disimpan Lokal di PC Kamu)</span></div>
-        <div class="hint" style="margin-top:0; margin-bottom:10px;">
-          Cara bikin Demo API Key: Masuk Bybit → pindah ke <strong>Demo Trading</strong> → <strong>API Management</strong> → Create New Key → centang izin <strong>Unified Trading</strong> (jangan centang Withdraw).
+          <label>Testnet API Key <span id="testnetKeyStatus"></span></label>
+          <input id="cfgTestnetKey" placeholder="Paste Testnet API Key (opsional)" autocomplete="off" />
+          <label>Testnet API Secret</label>
+          <input id="cfgTestnetSecret" type="password" placeholder="Paste Testnet API Secret" autocomplete="off" />
+
+          <hr style="border:none; border-top:1px solid var(--card-border); margin:14px 0;" />
+
+          <label>Live / Real API Key <span id="liveKeyStatus"></span></label>
+          <input id="cfgLiveKey" placeholder="Paste Live API Key (mode live saat ini terkunci)" autocomplete="off" />
+          <label>Live / Real API Secret</label>
+          <input id="cfgLiveSecret" type="password" placeholder="Paste Live API Secret" autocomplete="off" />
+
+          <button class="btn btn-blue" style="margin-top:16px;" onclick="saveSettings()">💾 Simpan Pengaturan</button>
         </div>
 
-        <label>Demo API Key <span id="demoKeyStatus"></span></label>
-        <input id="cfgDemoKey" placeholder="Paste Demo API Key (kosongkan jika tidak diubah)" autocomplete="off" />
-        <label>Demo API Secret</label>
-        <input id="cfgDemoSecret" type="password" placeholder="Paste Demo API Secret" autocomplete="off" />
-
-        <hr style="border:none; border-top:1px solid var(--card-border); margin:14px 0;" />
-
-        <label>Testnet API Key <span id="testnetKeyStatus"></span></label>
-        <input id="cfgTestnetKey" placeholder="Paste Testnet API Key (opsional)" autocomplete="off" />
-        <label>Testnet API Secret</label>
-        <input id="cfgTestnetSecret" type="password" placeholder="Paste Testnet API Secret" autocomplete="off" />
-
-        <hr style="border:none; border-top:1px solid var(--card-border); margin:14px 0;" />
-
-        <label>Live / Real API Key <span id="liveKeyStatus"></span></label>
-        <input id="cfgLiveKey" placeholder="Paste Live API Key (untuk akun asli nanti)" autocomplete="off" />
-        <label>Live / Real API Secret</label>
-        <input id="cfgLiveSecret" type="password" placeholder="Paste Live API Secret" autocomplete="off" />
-
-        <button class="btn btn-blue" style="margin-top:16px;" onclick="saveSettings()">💾 Simpan Pengaturan</button>
-      </div>
-
-      <div class="card">
-        <div class="card-title"><span>Install di Home Screen iPhone</span></div>
-        <div class="reason">
-          1. Pastikan iPhone & PC Windows berada di Wi-Fi yang sama.<br/>
-          2. Buka URL ini di <strong>Safari iPhone</strong>: <strong id="iphoneUrl" style="color:var(--amber)">-</strong><br/>
-          3. Ketuk tombol <strong>Share (kotak panah atas)</strong> → pilih <strong>Add to Home Screen</strong>.
+        <div class="card">
+          <div class="card-title"><span>Install di Home Screen iPhone</span></div>
+          <div class="reason">
+            1. Buka URL dashboard ini di <strong>Safari iPhone</strong>: <strong id="iphoneUrl" style="color:var(--amber)">—</strong><br/>
+            2. Ketuk tombol <strong>Share (kotak panah atas)</strong> → pilih <strong>Add to Home Screen</strong>.
+          </div>
         </div>
       </div>
     </section>
   </div>
 
   <nav class="tab-bar">
-    <button class="tab-btn active" onclick="switchTab('home', this)">
-      <span class="tab-icon">📊</span><span>Dashboard</span>
-    </button>
-    <button class="tab-btn" onclick="switchTab('backtest', this)">
-      <span class="tab-icon">🧪</span><span>Backtest</span>
-    </button>
-    <button class="tab-btn" onclick="switchTab('trade', this)">
-      <span class="tab-icon">⚡</span><span>Trade</span>
-    </button>
-    <button class="tab-btn" onclick="switchTab('settings', this)">
-      <span class="tab-icon">⚙️</span><span>Settings</span>
-    </button>
+    <button class="tab-btn active" onclick="switchTab('home', this)"><span class="tab-icon">📊</span><span>Dashboard</span></button>
+    <button class="tab-btn" onclick="switchTab('backtest', this)"><span class="tab-icon">🧪</span><span>Backtest</span></button>
+    <button class="tab-btn" onclick="switchTab('trade', this)"><span class="tab-icon">⚡</span><span>Trade</span></button>
+    <button class="tab-btn" onclick="switchTab('settings', this)"><span class="tab-icon">⚙️</span><span>Settings</span></button>
   </nav>
 
   <script>
@@ -490,366 +596,733 @@
 
     let currentConfig = null;
     let dashPassword = localStorage.getItem('bybit_bot_pass') || '';
+    let statusData = null, accountData = null, marketData = null, historyData = null, chartData = null;
+    let selectedSymbol = null;
+
+    /* ---------- util ---------- */
+    function esc(v) {
+      return String(v === null || v === undefined ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function num(v) {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    function fmtUsd(v, signed) {
+      const n = num(v); if (n === null) return '—';
+      const s = signed && n > 0 ? '+' : (n < 0 ? '-' : '');
+      return s + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function fmtPrice(v) {
+      const n = num(v); if (n === null) return '—';
+      const a = Math.abs(n);
+      const d = a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 5 : 8;
+      return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+    }
+    function fmtPct(v, signed) {
+      const n = num(v); if (n === null) return '—';
+      return (signed && n > 0 ? '+' : '') + n.toFixed(2) + '%';
+    }
+    function fmtRsi(v) { const n = num(v); return n === null ? '—' : n.toFixed(2); }
+    function clsPnl(v) { const n = num(v); return n === null ? 'muted' : (n > 0 ? 'pos' : n < 0 ? 'neg' : ''); }
+    function fmtInterval(iv) {
+      const s = String(iv === null || iv === undefined ? '' : iv);
+      if (!s) return '—';
+      if (s === 'D') return '1D'; if (s === 'W') return '1W'; if (s === 'M') return '1M';
+      const n = parseInt(s, 10);
+      if (!Number.isFinite(n)) return s;
+      return n >= 60 ? (n / 60) + 'j' : n + 'm';
+    }
+    function fmtTime(v) {
+      if (v === null || v === undefined || v === '') return '—';
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 1000000000) {
+        const d = new Date(n < 100000000000 ? n * 1000 : n);
+        return d.toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+      }
+      return String(v);
+    }
+    function fmtFlag(v) {
+      if (v === null || v === undefined || v === '') return '—';
+      if (typeof v === 'boolean') return v ? 'Aktif' : 'Nonaktif';
+      return String(v);
+    }
+    function clampLeverage(v) {
+      const n = parseInt(v, 10);
+      return Number.isFinite(n) ? Math.min(3, Math.max(1, n)) : 1;
+    }
+    function el(id) { return document.getElementById(id); }
 
     function unlockDashboard() {
-      dashPassword = document.getElementById('lockPassInput').value.trim();
+      dashPassword = el('lockPassInput').value.trim();
       localStorage.setItem('bybit_bot_pass', dashPassword);
-      document.getElementById('lockScreen').style.display = 'none';
+      el('lockScreen').style.display = 'none';
       refreshAll();
     }
-
-    function showToast(msg, isErr = false) {
-      const el = document.getElementById('toast');
-      el.textContent = msg;
-      el.style.borderColor = isErr ? '#ef4444' : '#10b981';
-      el.style.display = 'block';
+    function showToast(msg, isErr) {
+      const t = el('toast');
+      t.textContent = msg;
+      t.style.borderColor = isErr ? '#ef4444' : '#10b981';
+      t.style.display = 'block';
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
+      window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3200);
     }
-
     function switchTab(name, btn) {
       document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      document.getElementById('page-' + name).classList.add('active');
+      el('page-' + name).classList.add('active');
       btn.classList.add('active');
       if (name === 'settings') loadConfig();
+      if (name === 'home') drawPriceChart();
     }
-
-    async function api(path, opts = {}) {
-      const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    async function api(path, opts) {
+      opts = opts || {};
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
       if (dashPassword) headers['X-Bot-Pass'] = dashPassword;
-      const res = await fetch(path, { ...opts, headers });
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
       const data = await res.json();
       if (res.status === 401 && data.auth_required) {
-        document.getElementById('lockScreen').style.display = 'flex';
+        el('lockScreen').style.display = 'flex';
         throw new Error('Password dashboard diperlukan');
       }
-      if (!res.ok || data.ok === false) {
-        throw new Error(data.error || 'Request gagal');
-      }
+      if (!res.ok || data.ok === false) throw new Error(data.error || data.message || 'Request gagal');
       return data;
     }
+    function applyLiveLock(locked) {
+      const opt = el('cfgModeLive');
+      if (!opt) return;
+      opt.disabled = !!locked;
+      opt.textContent = locked ? 'REAL / LIVE TRADING (🔒 terkunci)' : 'REAL / LIVE TRADING (uang asli)';
+      el('liveLockNote').style.display = locked ? 'block' : 'none';
+    }
 
+    /* ---------- status ---------- */
+    async function loadStatus() {
+      try {
+        const data = await api('/api/status');
+        statusData = data;
+        const modeEl = el('hdrMode');
+        modeEl.textContent = data.mode === 'live' ? 'LIVE REAL' : (data.mode === 'testnet' ? 'TESTNET' : 'DEMO');
+        modeEl.className = 'badge ' + (data.mode === 'live' ? 'badge-live' : 'badge-demo');
+        const runEl = el('hdrRun');
+        runEl.textContent = data.running ? 'RUNNING' : 'STOPPED';
+        runEl.className = 'badge ' + (data.running ? 'badge-buy' : 'badge-hold');
+        el('activeStratLabel').textContent = data.strategy_name || data.strategy || '—';
+        el('accCatBadge').textContent = data.category === 'spot' ? 'SPOT' : (data.category ? 'FUTURES' : '—');
+        el('iphoneUrl').textContent = data.local_url || '—';
+        applyLiveLock(data.live_locked);
+
+        const tt = num(data.trades_today), mt = num(data.max_trades_per_day);
+        el('tradesToday').textContent = tt === null ? '—' : (tt + (mt === null ? '' : ' / ' + mt));
+        const dl = el('dailyLossState');
+        if (data.daily_loss_tripped === true) { dl.textContent = 'Terpicu'; dl.className = 'stat-val neg'; }
+        else if (data.daily_loss_tripped === false) { dl.textContent = 'Aman'; dl.className = 'stat-val pos'; }
+        else { dl.textContent = '—'; dl.className = 'stat-val'; }
+        el('dailyLossAlert').style.display = data.daily_loss_tripped ? 'block' : 'none';
+
+        const meta = [];
+        if (num(data.cooldown_minutes) !== null) meta.push('Cooldown antar entry: ' + data.cooldown_minutes + ' menit');
+        if (num(data.uptime_secs) !== null) meta.push('Uptime server: ' + Math.floor(data.uptime_secs / 60) + ' menit');
+        meta.push(data.has_credentials ? 'API key terpasang' : 'API key belum terpasang');
+        meta.push(data.has_telegram ? 'Telegram aktif' : 'Telegram nonaktif');
+        if (data.live_locked) meta.push('Live terkunci');
+        el('botMeta').textContent = meta.join(' · ');
+
+        const levels = { TRADE: 1, SUCCESS: 1, ERROR: 1, WARN: 1, INFO: 1 };
+        el('logsList').innerHTML = (data.logs || []).map(l => {
+          const lv = levels[String(l.level || '').toUpperCase()] ? String(l.level).toUpperCase() : 'INFO';
+          return '<div class="log-line log-' + lv + '"><span class="log-time">[' + esc(l.timestamp) + ']</span>' + esc(l.message) + '</div>';
+        }).join('') || '<div class="reason">Belum ada log.</div>';
+        renderBots();
+      } catch (e) { console.error(e); }
+    }
+
+    /* ---------- account / posisi ---------- */
+    async function loadAccount() {
+      try {
+        const data = await api('/api/account');
+        accountData = data;
+        const hint = el('accHint');
+        if (!data.connected) {
+          hint.style.display = 'block';
+          hint.textContent = data.message || 'Akun Bybit belum terhubung.';
+          el('walletEquity').textContent = 'Belum Terhubung';
+          el('walletAvail').textContent = '—';
+          el('walletPnl').textContent = '—';
+          el('walletPnl').className = 'stat-val';
+          el('positionsList').innerHTML = '<div class="reason">Hubungkan API Key Demo di tab Settings.</div>';
+          renderBots();
+          return;
+        }
+        hint.style.display = 'none';
+        const w = data.wallet || {};
+        el('walletEquity').textContent = fmtUsd(w.total_equity);
+        el('walletAvail').textContent = fmtUsd(w.available_balance);
+        const pnlEl = el('walletPnl');
+        pnlEl.textContent = fmtUsd(w.total_unrealised_pnl, true);
+        pnlEl.className = 'stat-val ' + clsPnl(w.total_unrealised_pnl);
+        renderPositions();
+        renderBots();
+      } catch (e) {
+        el('accHint').style.display = 'block';
+        el('accHint').textContent = 'Error koneksi Bybit: ' + e.message;
+      }
+    }
+    function renderPositions() {
+      const list = (accountData && accountData.positions) || [];
+      if (!list.length) {
+        el('positionsList').innerHTML = '<div class="reason">Tidak ada posisi terbuka.</div>';
+        return;
+      }
+      el('positionsList').innerHTML = list.map(p => {
+        const sl = num(p.stop_loss), tp = num(p.take_profit);
+        const hasSl = sl !== null && sl > 0, hasTp = tp !== null && tp > 0;
+        const warn = (!hasSl || !hasTp)
+          ? '<div class="alert-red">⚠ SL/TP belum terpasang' + (hasSl || hasTp ? ' lengkap (' + (!hasSl ? 'SL kosong' : 'TP kosong') + ')' : '') + ' — posisi ini tidak terlindungi otomatis.</div>'
+          : '';
+        const long = String(p.side) === 'Buy';
+        return '<div class="list-item"><div style="flex:1; min-width:0;">'
+          + '<div class="sym">' + esc(p.symbol) + ' <span class="badge ' + (long ? 'badge-buy' : 'badge-sell') + '">'
+          + (long ? 'LONG' : 'SHORT') + (num(p.leverage) === null ? '' : ' ' + esc(p.leverage) + 'x') + '</span></div>'
+          + '<div class="reason">Size: ' + esc(p.size) + ' · Entry: $' + esc(fmtPrice(p.avg_price)) + ' · Mark: $' + esc(fmtPrice(p.mark_price)) + '</div>'
+          + '<div class="reason">SL: <strong>' + (hasSl ? '$' + esc(fmtPrice(sl)) : '—') + '</strong> · TP: <strong>' + (hasTp ? '$' + esc(fmtPrice(tp)) : '—') + '</strong></div>'
+          + warn + '</div>'
+          + '<div style="text-align:right;"><div class="' + clsPnl(p.unrealised_pnl) + '" style="font-weight:700; margin-bottom:4px;">'
+          + esc(fmtUsd(p.unrealised_pnl, true)) + '</div>'
+          + '<button class="btn btn-red btn-sm close-pos-btn" data-symbol="' + esc(p.symbol) + '" data-side="' + esc(p.side) + '" data-size="' + esc(p.size) + '">Tutup</button>'
+          + '</div></div>';
+      }).join('');
+    }
+
+    /* ---------- market + tabel bots ---------- */
+    async function loadMarket() {
+      try {
+        marketData = await api('/api/market');
+        const items = marketData.items || [];
+        if (!selectedSymbol && items.length) selectedSymbol = items[0].symbol;
+        if (selectedSymbol && items.length && !items.some(i => i.symbol === selectedSymbol)) selectedSymbol = items[0].symbol;
+        renderChips();
+        renderBots();
+      } catch (e) {
+        el('botsTableBody').innerHTML = '<tr><td colspan="8" class="muted" style="text-align:left;">Gagal memuat market: ' + esc(e.message) + '</td></tr>';
+      }
+    }
+    function renderChips() {
+      const items = (marketData && marketData.items) || [];
+      el('symbolChips').innerHTML = items.map(i =>
+        '<button class="chip' + (i.symbol === selectedSymbol ? ' active' : '') + '" data-symbol="' + esc(i.symbol) + '">' + esc(i.symbol) + '</button>'
+      ).join('');
+    }
+    function renderBots() {
+      const items = (marketData && marketData.items) || [];
+      if (!items.length) return;
+      const positions = (accountData && accountData.positions) || [];
+      const histOk = !!(historyData && historyData.available);
+      const summary = {};
+      if (histOk) (historyData.summary || []).forEach(s => { summary[s.symbol] = s; });
+      const stratName = (statusData && (statusData.strategy_name || statusData.strategy)) || (marketData && marketData.strategy) || '';
+
+      el('botsTableBody').innerHTML = items.map(item => {
+        const sig = item.signal || {};
+        const act = String(sig.action || 'HOLD').toUpperCase();
+        const p = positions.find(x => x.symbol === item.symbol) || null;
+        const s = summary[item.symbol] || null;
+
+        const value = p && num(p.size) !== null && num(p.mark_price) !== null
+          ? Math.abs(Number(p.size) * Number(p.mark_price)) : null;
+
+        // Bot profit: realized (history) + unrealized (posisi). History tidak tersedia -> — , bukan 0 palsu.
+        let profit = null, profitTitle = '';
+        if (histOk && (s || p)) {
+          profit = (s ? (num(s.realized_pnl) || 0) : 0) + (p ? (num(p.unrealised_pnl) || 0) : 0);
+          profitTitle = 'Realized ' + fmtUsd(s ? s.realized_pnl : 0, true) + ' + berjalan ' + fmtUsd(p ? p.unrealised_pnl : 0, true);
+        }
+        const avgDaily = histOk && s ? num(s.avg_daily_pnl) : null;
+        const tx = histOk ? (s ? num(s.transactions) : 0) : null;
+
+        let statusHtml;
+        if (p) {
+          const long = String(p.side) === 'Buy';
+          statusHtml = '<span class="badge ' + (long ? 'badge-buy' : 'badge-sell') + '">Posisi ' + (long ? 'LONG' : 'SHORT') + '</span>';
+        } else if (statusData && statusData.running) {
+          const bc = act === 'BUY' ? 'badge-buy' : act === 'SELL' ? 'badge-sell' : 'badge-hold';
+          statusHtml = '<span class="badge badge-buy">Active</span> <span class="badge ' + bc + '">' + esc(act) + '</span>';
+        } else {
+          statusHtml = '<span class="badge badge-hold">Stopped</span> <span class="badge badge-hold">' + esc(act) + '</span>';
+        }
+
+        return '<tr class="bot-row' + (item.symbol === selectedSymbol ? ' selected' : '') + '" data-symbol="' + esc(item.symbol) + '">'
+          + '<td><div class="sym">' + esc(item.symbol) + '</div>'
+          + '<div class="pair-sub">$' + esc(fmtPrice(item.price)) + (stratName ? ' · ' + esc(stratName) : '') + '</div></td>'
+          + '<td>' + esc(fmtUsd(value)) + '</td>'
+          + '<td class="' + clsPnl(item.change_24h_pct) + '">' + esc(fmtPct(item.change_24h_pct, true)) + '</td>'
+          + '<td class="' + clsPnl(profit) + '" style="font-weight:700;"' + (profitTitle ? ' title="' + esc(profitTitle) + '"' : '') + '>' + esc(fmtUsd(profit, true)) + '</td>'
+          + '<td class="' + clsPnl(avgDaily) + '">' + esc(fmtUsd(avgDaily, true)) + '</td>'
+          + '<td>' + (tx === null ? '—' : esc(tx)) + '</td>'
+          + '<td>' + esc(fmtRsi(sig.rsi)) + '</td>'
+          + '<td>' + statusHtml + '</td></tr>';
+      }).join('');
+
+      el('botsNote').textContent = histOk
+        ? 'Ketuk baris pair untuk melihat chart-nya. Bot profit = realized dari riwayat Bybit + PnL berjalan posisi terbuka. “—” artinya belum ada data.'
+        : 'Ketuk baris pair untuk melihat chart-nya. Riwayat trade belum tersedia, jadi Bot profit / Avg daily / Transactions ditampilkan “—”, bukan dikarang nol.';
+    }
+
+    /* ---------- chart ---------- */
+    async function selectSymbol(symbol) {
+      if (!symbol) return;
+      selectedSymbol = symbol;
+      renderChips();
+      renderBots();
+      await loadChart();
+    }
+    async function loadChart() {
+      if (!selectedSymbol) return;
+      try {
+        chartData = await api('/api/chart?symbol=' + encodeURIComponent(selectedSymbol));
+        el('chartTitle').textContent = 'Chart ' + (chartData.symbol || selectedSymbol);
+        el('chartTf').textContent = 'TF ' + fmtInterval(chartData.interval);
+        renderDetail();
+        renderChartSignal();
+        drawPriceChart();
+      } catch (e) {
+        chartData = null;
+        el('chartSignal').textContent = 'Gagal memuat chart: ' + e.message;
+        el('botDetail').innerHTML = '<div class="reason">Belum ada data chart untuk pair ini.</div>';
+        drawPriceChart();
+      }
+    }
+    function renderChartSignal() {
+      const sig = (chartData && chartData.signal) || {};
+      const act = String(sig.action || '').toUpperCase();
+      if (!act) { el('chartSignal').textContent = 'Belum ada sinyal.'; return; }
+      const bc = act === 'BUY' ? 'badge-buy' : act === 'SELL' ? 'badge-sell' : 'badge-hold';
+      el('chartSignal').innerHTML = '<span class="badge ' + bc + '">' + esc(act) + '</span>'
+        + ' <strong>RSI ' + esc(fmtRsi(sig.rsi)) + '</strong>'
+        + (num(sig.price) === null ? '' : ' · $' + esc(fmtPrice(sig.price)))
+        + (sig.reason ? '<br/>' + esc(sig.reason) : '');
+    }
+    function renderDetail() {
+      const g = (chartData && chartData.grid) || null;
+      const pair = (chartData && chartData.symbol) || selectedSymbol || '—';
+      el('detailPairBadge').textContent = pair;
+      if (!g) {
+        el('botDetail').innerHTML = '<div class="reason">Belum ada data rencana grid untuk pair ini.</div>';
+        return;
+      }
+      const strat = (statusData && (statusData.strategy_name || statusData.strategy)) || '—';
+      const rows = [
+        ['Bot type', 'Grid preview + sinyal (' + strat + ')'],
+        ['Exchange', (statusData && statusData.mode === 'testnet') ? 'Bybit Testnet' : 'Bybit Demo'],
+        ['Pair', pair],
+        ['Levels', num(g.level_count) === null ? ((g.levels || []).length || '—') : g.level_count],
+        ['Step', fmtPct(g.step_pct)],
+        ['High price', num(g.high_price) === null ? '—' : '$' + fmtPrice(g.high_price)],
+        ['Low price', num(g.low_price) === null ? '—' : '$' + fmtPrice(g.low_price)],
+        ['Harga tengah', num(g.center_price) === null ? '—' : '$' + fmtPrice(g.center_price)],
+        ['Trailing', fmtFlag(g.trailing)],
+        ['Pump protection', fmtFlag(g.pump_protection)],
+        ['Modal rencana grid', fmtUsd(g.capital_usdt)],
+        ['Per level', fmtUsd(g.per_level_usdt)]
+      ];
+      el('botDetail').innerHTML = rows.map(r =>
+        '<div class="kv"><span class="k">' + esc(r[0]) + '</span><span class="v">' + esc(r[1]) + '</span></div>'
+      ).join('') + (g.note ? '<div class="reason" style="margin-top:8px;">' + esc(g.note) + '</div>' : '');
+    }
+
+    function setupCanvas(canvas) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(280, rect.width), h = Math.max(140, rect.height);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w, h };
+    }
+    function drawPriceChart() {
+      const canvas = el('priceCanvas');
+      if (!canvas || !el('page-home').classList.contains('active')) return;
+      const s = setupCanvas(canvas), ctx = s.ctx, w = s.w, h = s.h;
+      ctx.clearRect(0, 0, w, h);
+      const candles = ((chartData && chartData.candles) || []).filter(c => num(c.close) !== null);
+      if (candles.length < 2) {
+        ctx.fillStyle = '#94a3b8'; ctx.font = '13px -apple-system, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('Belum ada data candle.', w / 2, h / 2);
+        return;
+      }
+      const grid = (chartData && chartData.grid) || {};
+      const levels = (grid.levels || []).map(num).filter(v => v !== null && v > 0);
+      const last = num(candles[candles.length - 1].close);
+
+      let lo = Infinity, hi = -Infinity;
+      candles.forEach(c => { lo = Math.min(lo, Number(c.low)); hi = Math.max(hi, Number(c.high)); });
+      levels.forEach(v => { lo = Math.min(lo, v); hi = Math.max(hi, v); });
+      const pad = (hi - lo || hi * 0.01 || 1) * 0.06;
+      lo -= pad; hi += pad;
+
+      const axisW = w < 480 ? 62 : 76, top = 10, bottom = 18;
+      const plotW = w - axisW - 6, plotH = h - top - bottom;
+      const y = v => top + (hi - v) / (hi - lo) * plotH;
+      const stepX = plotW / candles.length;
+      const x = i => 4 + stepX * (i + 0.5);
+
+      // garis harga latar + label sumbu
+      ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      for (let i = 0; i <= 4; i++) {
+        const v = lo + (hi - lo) * i / 4, yy = y(v);
+        ctx.strokeStyle = 'rgba(148,163,184,.12)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW + 4, yy); ctx.stroke();
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText(fmtPrice(v), plotW + 9, yy);
+      }
+
+      // level grid: hijau di bawah harga terakhir, merah di atas
+      levels.forEach(v => {
+        const below = last === null ? true : v <= last;
+        ctx.strokeStyle = below ? 'rgba(16,185,129,.45)' : 'rgba(239,68,68,.45)';
+        ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.moveTo(0, y(v)); ctx.lineTo(plotW + 4, y(v)); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = below ? 'rgba(16,185,129,.9)' : 'rgba(239,68,68,.9)';
+        ctx.fillRect(plotW + 4, y(v) - 1, 4, 2);
+      });
+
+      // candlestick
+      const bodyW = Math.max(1.5, Math.min(9, stepX * 0.62));
+      candles.forEach((c, i) => {
+        const o = Number(c.open), cl = Number(c.close), up = cl >= o;
+        const col = up ? '#10b981' : '#ef4444';
+        ctx.strokeStyle = col; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x(i), y(Number(c.high))); ctx.lineTo(x(i), y(Number(c.low))); ctx.stroke();
+        ctx.fillStyle = col;
+        const yTop = y(Math.max(o, cl)), yBot = y(Math.min(o, cl));
+        ctx.fillRect(x(i) - bodyW / 2, yTop, bodyW, Math.max(1.2, yBot - yTop));
+      });
+
+      // EMA (array lebih pendek = sejajarkan ke candle terakhir; null/0 dilewati)
+      const drawEma = (arr, col) => {
+        if (!Array.isArray(arr) || !arr.length) return;
+        const offset = candles.length - arr.length;
+        ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.beginPath();
+        let started = false;
+        arr.forEach((v, i) => {
+          const n = num(v), ci = i + offset;
+          if (n === null || n <= 0 || ci < 0 || ci >= candles.length) { started = false; return; }
+          if (!started) { ctx.moveTo(x(ci), y(n)); started = true; } else ctx.lineTo(x(ci), y(n));
+        });
+        ctx.stroke();
+      };
+      drawEma(chartData.ema9, '#f59e0b');
+      drawEma(chartData.ema21, '#3b82f6');
+      drawEma(chartData.ema50, '#a855f7');
+
+      // harga terakhir
+      if (last !== null) {
+        ctx.strokeStyle = 'rgba(241,245,249,.55)'; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+        ctx.beginPath(); ctx.moveTo(0, y(last)); ctx.lineTo(plotW + 4, y(last)); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(plotW + 6, y(last) - 9, axisW - 8, 18);
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillText(fmtPrice(last), plotW + 9, y(last));
+      }
+      // waktu awal/akhir
+      ctx.fillStyle = '#64748b'; ctx.textBaseline = 'alphabetic';
+      ctx.fillText(fmtTime(candles[0].timestamp), 4, h - 4);
+      ctx.textAlign = 'right';
+      ctx.fillText(fmtTime(candles[candles.length - 1].timestamp), plotW + 4, h - 4);
+      ctx.textAlign = 'left';
+    }
+
+    /* ---------- berita & sentimen ---------- */
+    async function loadNews() {
+      try {
+        const data = await api('/api/news');
+        const badge = el('newsRiskBadge');
+        if (!data.available) {
+          badge.textContent = 'Tidak tersedia';
+          badge.className = 'badge badge-hold';
+          el('newsGate').textContent = data.message || 'Berita tidak tersedia saat ini.';
+          el('newsList').innerHTML = '';
+          el('newsFetched').textContent = data.fetched_at ? 'Terakhir dicek: ' + data.fetched_at : '';
+          return;
+        }
+        const risk = String(data.risk_level || 'unknown').toLowerCase();
+        const riskLabel = { normal: 'Normal', caution: 'Hati-hati', severe: 'Berisiko tinggi', unknown: 'Tidak diketahui' }[risk] || risk;
+        badge.textContent = riskLabel + (num(data.score) === null ? '' : ' · skor ' + data.score);
+        badge.className = 'badge ' + (risk === 'severe' ? 'badge-sell' : risk === 'caution' ? 'badge-warn' : risk === 'normal' ? 'badge-buy' : 'badge-hold');
+        el('newsGate').textContent = data.gate_note || '';
+        const items = (data.headlines || []).slice(0, 8);
+        el('newsList').innerHTML = items.length ? items.map(n => {
+          const sent = String(n.sentiment || 'netral').toLowerCase();
+          const bc = sent === 'negatif' ? 'badge-sell' : sent === 'positif' ? 'badge-buy' : 'badge-hold';
+          const link = /^https?:\/\//i.test(String(n.link || '')) ? String(n.link) : null;
+          const title = link
+            ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(n.title) + '</a>'
+            : '<span style="font-size:13.5px; font-weight:600;">' + esc(n.title) + '</span>';
+          return '<div class="news-item">' + title
+            + '<div class="news-meta"><span class="badge ' + bc + '">' + esc(sent) + '</span>'
+            + (n.source ? '<span>' + esc(n.source) + '</span>' : '') + '</div></div>';
+        }).join('') : '<div class="reason">Belum ada headline.</div>';
+        el('newsFetched').textContent = data.fetched_at ? 'Diambil: ' + data.fetched_at : '';
+      } catch (e) {
+        el('newsRiskBadge').textContent = 'Tidak tersedia';
+        el('newsRiskBadge').className = 'badge badge-hold';
+        el('newsGate').textContent = 'Gagal memuat berita: ' + e.message;
+        el('newsList').innerHTML = '';
+      }
+    }
+
+    /* ---------- riwayat ---------- */
+    async function loadHistory() {
+      try {
+        historyData = await api('/api/history');
+      } catch (e) {
+        historyData = { available: false, message: 'Gagal memuat riwayat: ' + e.message, items: [], summary: [] };
+      }
+      renderHistory();
+      renderBots();
+    }
+    function renderHistory() {
+      const box = el('historyBody');
+      if (!historyData || !historyData.available) {
+        box.innerHTML = '<div class="reason">' + esc((historyData && historyData.message) || 'Riwayat trade tidak tersedia.') + '</div>';
+        return;
+      }
+      const items = historyData.items || [];
+      if (!items.length) {
+        box.innerHTML = '<div class="reason">Belum ada trade tertutup yang tercatat di Bybit Demo.</div>';
+        return;
+      }
+      box.innerHTML = '<div class="table-scroll"><table class="compact"><thead><tr>'
+        + '<th>Pair</th><th>Sisi</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Closed PnL</th><th>Waktu</th>'
+        + '</tr></thead><tbody>'
+        + items.map(t => '<tr>'
+            + '<td><div class="sym" style="font-size:13px;">' + esc(t.symbol) + '</div></td>'
+            + '<td>' + esc(t.side || '—') + '</td>'
+            + '<td>' + (t.qty === null || t.qty === undefined ? '—' : esc(t.qty)) + '</td>'
+            + '<td>' + (num(t.entry_price) === null ? '—' : '$' + esc(fmtPrice(t.entry_price))) + '</td>'
+            + '<td>' + (num(t.exit_price) === null ? '—' : '$' + esc(fmtPrice(t.exit_price))) + '</td>'
+            + '<td class="' + clsPnl(t.closed_pnl) + '" style="font-weight:700;">' + esc(fmtUsd(t.closed_pnl, true)) + '</td>'
+            + '<td class="muted">' + esc(fmtTime(t.updated_time || t.created_time)) + '</td></tr>').join('')
+        + '</tbody></table></div>'
+        + (historyData.message ? '<div class="reason" style="margin-top:8px;">' + esc(historyData.message) + '</div>' : '');
+    }
+
+    /* ---------- settings ---------- */
+    async function loadConfig() {
+      try {
+        const data = await api('/api/config');
+        const c = data.config || data;
+        currentConfig = c;
+        applyLiveLock(c.live_locked !== undefined ? c.live_locked : (statusData && statusData.live_locked));
+        el('cfgMode').value = c.mode;
+        el('cfgCategory').value = c.category;
+        el('cfgInterval').value = c.interval;
+        el('cfgStrategy').value = c.strategy;
+        el('cfgSymbols').value = (c.symbols || []).join(', ');
+        el('cfgOrderUsdt').value = c.order_usdt ?? '';
+        el('cfgPositionSizePct').value = c.position_size_pct ?? '';
+        el('cfgLeverage').value = clampLeverage(c.leverage);
+        el('cfgSl').value = c.stop_loss_pct ?? '';
+        el('cfgTp').value = c.take_profit_pct ?? '';
+        el('cfgMaxPos').value = c.max_open_positions ?? '';
+        el('cfgCooldown').value = c.cooldown_minutes ?? '';
+        el('cfgMaxTradesPerDay').value = c.max_trades_per_day ?? '';
+        el('cfgMaxCap').value = c.max_capital_usdt ?? '';
+        el('cfgMaxDailyLoss').value = c.max_daily_loss_usdt ?? '';
+        el('cfgGridLevels').value = c.grid_levels ?? '';
+        el('cfgGridRangePct').value = c.grid_range_pct ?? '';
+        el('effectiveOrderNote').textContent = num(c.effective_order_usdt) === null
+          ? 'Ukuran order efektif: — (belum bisa dihitung, saldo/config belum lengkap).'
+          : 'Ukuran order efektif saat ini: ' + fmtUsd(c.effective_order_usdt) + ' per posisi (dari % modal, dibatasi batas modal maks).';
+        el('cfgTgChat').value = c.telegram_chat_id || '';
+        el('tgStatus').textContent = c.has_telegram ? '(Aktif)' : '(Nonaktif)';
+        el('passStatus').textContent = c.has_dashboard_password ? '(Terkunci)' : '(Tanpa Password)';
+        el('demoKeyStatus').textContent = c.has_demo_keys ? '(Terpasang: ' + (c.demo_api_key_preview || '••••') + ')' : '(Belum diisi)';
+        el('testnetKeyStatus').textContent = c.has_testnet_keys ? '(Terpasang: ' + (c.testnet_api_key_preview || '••••') + ')' : '(Belum diisi)';
+        el('liveKeyStatus').textContent = c.has_live_keys ? '(Terpasang: ' + (c.live_api_key_preview || '••••') + ')' : '(Belum diisi)';
+      } catch (e) { showToast(e.message, true); }
+    }
+    async function saveSettings() {
+      const mode = el('cfgMode').value;
+      const locked = (currentConfig && currentConfig.live_locked) || (statusData && statusData.live_locked);
+      if (mode === 'live' && locked) { showToast('Mode live terkunci di backend.', true); return; }
+      if (mode === 'live' && (!currentConfig || currentConfig.mode !== 'live')) {
+        if (!confirm('PERINGATAN: Kamu akan pindah ke mode REAL / LIVE TRADING (uang asli Bybit). Yakin lanjutkan?')) return;
+      }
+      const newPass = el('cfgDashPass').value;
+      const f = id => { const v = parseFloat(el(id).value); return Number.isFinite(v) ? v : null; };
+      const i = id => { const v = parseInt(el(id).value, 10); return Number.isFinite(v) ? v : null; };
+      const payload = {
+        mode,
+        category: el('cfgCategory').value,
+        interval: el('cfgInterval').value,
+        strategy: el('cfgStrategy').value,
+        symbols: el('cfgSymbols').value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean),
+        order_usdt: f('cfgOrderUsdt'),
+        position_size_pct: f('cfgPositionSizePct'),
+        leverage: clampLeverage(el('cfgLeverage').value),
+        stop_loss_pct: f('cfgSl'),
+        take_profit_pct: f('cfgTp'),
+        max_open_positions: i('cfgMaxPos'),
+        cooldown_minutes: i('cfgCooldown'),
+        max_trades_per_day: i('cfgMaxTradesPerDay'),
+        grid_levels: i('cfgGridLevels'),
+        grid_range_pct: f('cfgGridRangePct'),
+        max_capital_usdt: f('cfgMaxCap'),
+        max_daily_loss_usdt: f('cfgMaxDailyLoss'),
+        demo_api_key: el('cfgDemoKey').value || null,
+        demo_api_secret: el('cfgDemoSecret').value || null,
+        testnet_api_key: el('cfgTestnetKey').value || null,
+        testnet_api_secret: el('cfgTestnetSecret').value || null,
+        live_api_key: el('cfgLiveKey').value || null,
+        live_api_secret: el('cfgLiveSecret').value || null,
+        telegram_bot_token: el('cfgTgToken').value || null,
+        telegram_chat_id: el('cfgTgChat').value || null,
+        dashboard_password: newPass ? newPass : null
+      };
+      try {
+        await api('/api/config', { method: 'POST', body: JSON.stringify(payload) });
+        if (newPass) { dashPassword = newPass.trim(); localStorage.setItem('bybit_bot_pass', dashPassword); }
+        ['cfgDemoKey','cfgDemoSecret','cfgTestnetKey','cfgTestnetSecret','cfgLiveKey','cfgLiveSecret','cfgTgToken','cfgDashPass']
+          .forEach(id => { el(id).value = ''; });
+        showToast('Pengaturan berhasil disimpan!');
+        await loadConfig();
+        await refreshAll();
+      } catch (e) { showToast(e.message, true); }
+    }
     async function testTelegram() {
       try {
         const res = await api('/api/telegram/test', { method: 'POST' });
         showToast(res.message || 'Notif tes terkirim!');
-      } catch (e) {
-        showToast(e.message, true);
-      }
+      } catch (e) { showToast(e.message, true); }
     }
 
-    async function loadStatus() {
-      try {
-        const data = await api('/api/status');
-        const modeEl = document.getElementById('hdrMode');
-        modeEl.textContent = data.mode === 'live' ? 'LIVE REAL' : (data.mode === 'testnet' ? 'TESTNET' : 'DEMO');
-        modeEl.className = 'badge ' + (data.mode === 'live' ? 'badge-live' : 'badge-demo');
-
-        const runEl = document.getElementById('hdrRun');
-        runEl.textContent = data.running ? 'RUNNING' : 'STOPPED';
-        runEl.className = 'badge ' + (data.running ? 'badge-buy' : 'badge-hold');
-
-        document.getElementById('activeStratLabel').textContent = data.strategy_name;
-        document.getElementById('accCatBadge').textContent = data.category === 'spot' ? 'SPOT' : 'FUTURES';
-        document.getElementById('iphoneUrl').textContent = data.local_url;
-
-        const logsHtml = (data.logs || []).map(l =>
-          `<div class="log-line log-${l.level}"><span class="log-time">[${l.timestamp}]</span>${l.message}</div>`
-        ).join('');
-        document.getElementById('logsList').innerHTML = logsHtml || '<div class="reason">Belum ada log.</div>';
-      } catch (e) {
-        console.error(e);
-      }
-    }
-
-    async function loadAccount() {
-      try {
-        const data = await api('/api/account');
-        const hint = document.getElementById('accHint');
-        if (!data.connected) {
-          hint.style.display = 'block';
-          hint.textContent = data.message;
-          document.getElementById('walletEquity').textContent = 'Belum Terhubung';
-          document.getElementById('walletAvail').textContent = '-';
-          document.getElementById('walletPnl').textContent = '-';
-          document.getElementById('positionsList').innerHTML = '<div class="reason">Hubungkan API Key Demo di tab Settings.</div>';
-          return;
-        }
-        hint.style.display = 'none';
-        const w = data.wallet;
-        document.getElementById('walletEquity').textContent = '$' + w.total_equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        document.getElementById('walletAvail').textContent = '$' + w.available_balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-        const pnlEl = document.getElementById('walletPnl');
-        pnlEl.textContent = (w.total_unrealised_pnl >= 0 ? '+' : '') + '$' + w.total_unrealised_pnl.toFixed(2);
-        pnlEl.className = w.total_unrealised_pnl >= 0 ? 'pos' : 'neg';
-
-        const posList = data.positions || [];
-        if (posList.length === 0) {
-          document.getElementById('positionsList').innerHTML = '<div class="reason">Tidak ada posisi Futures terbuka.</div>';
-        } else {
-          document.getElementById('positionsList').innerHTML = posList.map(p => `
-            <div class="list-item">
-              <div>
-                <div class="sym">${p.symbol} <span class="badge ${p.side === 'Buy' ? 'badge-buy' : 'badge-sell'}">${p.side === 'Buy' ? 'LONG' : 'SHORT'} ${p.leverage}x</span></div>
-                <div class="reason">Size: ${p.size} | Entry: $${p.avg_price.toFixed(2)} | Mark: $${p.mark_price.toFixed(2)}</div>
-              </div>
-              <div style="text-align:right;">
-                <div class="${p.unrealised_pnl >= 0 ? 'pos' : 'neg'}" style="font-weight:700; margin-bottom:4px;">
-                  ${p.unrealised_pnl >= 0 ? '+' : ''}$${p.unrealised_pnl.toFixed(2)}
-                </div>
-                <button class="btn btn-red btn-sm" onclick="closePos('${p.symbol}','${p.side}',${p.size})">Tutup</button>
-              </div>
-            </div>
-          `).join('');
-        }
-      } catch (e) {
-        document.getElementById('accHint').style.display = 'block';
-        document.getElementById('accHint').textContent = 'Error koneksi Bybit: ' + e.message;
-      }
-    }
-
-    async function loadMarket() {
-      try {
-        const data = await api('/api/market');
-        document.getElementById('marketTf').textContent = 'TF ' + data.interval + 'm';
-        const html = (data.items || []).map(item => {
-          const act = item.signal.action;
-          const badgeClass = act === 'BUY' ? 'badge-buy' : act === 'SELL' ? 'badge-sell' : 'badge-hold';
-          const chgClass = item.change_24h_pct >= 0 ? 'pos' : 'neg';
-          return `
-            <div class="list-item">
-              <div style="flex:1;">
-                <div class="sym">${item.symbol} <span class="${chgClass}" style="font-size:12px; font-weight:600;">${item.change_24h_pct >= 0 ? '+' : ''}${item.change_24h_pct}%</span></div>
-                <div class="reason">${item.signal.reason}</div>
-              </div>
-              <div style="text-align:right;">
-                <div style="font-weight:700;">$${item.price.toLocaleString()}</div>
-                <span class="badge ${badgeClass}" style="margin-top:4px; display:inline-block;">${act}</span>
-              </div>
-            </div>
-          `;
-        }).join('');
-        document.getElementById('marketList').innerHTML = html || '<div class="reason">Tidak ada data market.</div>';
-      } catch (e) {
-        document.getElementById('marketList').innerHTML = '<div class="reason">Gagal memuat market: ' + e.message + '</div>';
-      }
-    }
-
-    async function loadConfig() {
-      try {
-        const data = await api('/api/config');
-        const c = data.config;
-        currentConfig = c;
-        document.getElementById('cfgMode').value = c.mode;
-        document.getElementById('cfgCategory').value = c.category;
-        document.getElementById('cfgInterval').value = c.interval;
-        document.getElementById('cfgStrategy').value = c.strategy;
-        document.getElementById('cfgSymbols').value = (c.symbols || []).join(', ');
-        document.getElementById('cfgOrderUsdt').value = c.order_usdt;
-        document.getElementById('cfgLeverage').value = c.leverage;
-        document.getElementById('cfgSl').value = c.stop_loss_pct;
-        document.getElementById('cfgTp').value = c.take_profit_pct;
-        document.getElementById('cfgMaxPos').value = c.max_open_positions;
-        document.getElementById('cfgMaxCap').value = c.max_capital_usdt;
-        document.getElementById('cfgMaxDailyLoss').value = c.max_daily_loss_usdt;
-        document.getElementById('cfgTgChat').value = c.telegram_chat_id || '';
-        document.getElementById('tgStatus').textContent = c.has_telegram ? '(Aktif)' : '(Nonaktif)';
-        document.getElementById('passStatus').textContent = c.has_dashboard_password ? '(Terkunci)' : '(Tanpa Password)';
-        document.getElementById('demoKeyStatus').textContent = c.has_demo_keys ? `(Terpasang: ${c.demo_api_key_preview})` : '(Belum diisi)';
-        document.getElementById('testnetKeyStatus').textContent = c.has_testnet_keys ? `(Terpasang: ${c.testnet_api_key_preview})` : '(Belum diisi)';
-        document.getElementById('liveKeyStatus').textContent = c.has_live_keys ? `(Terpasang: ${c.live_api_key_preview})` : '(Belum diisi)';
-      } catch (e) {
-        showToast(e.message, true);
-      }
-    }
-
-    async function saveSettings() {
-      const mode = document.getElementById('cfgMode').value;
-      if (mode === 'live' && (!currentConfig || currentConfig.mode !== 'live')) {
-        if (!confirm('PERINGATAN: Kamu akan pindah ke mode REAL / LIVE TRADING (uang asli Bybit). Yakin lanjutkan?')) {
-          return;
-        }
-      }
-      const newPass = document.getElementById('cfgDashPass').value;
-      const payload = {
-        mode,
-        category: document.getElementById('cfgCategory').value,
-        interval: document.getElementById('cfgInterval').value,
-        strategy: document.getElementById('cfgStrategy').value,
-        symbols: document.getElementById('cfgSymbols').value.split(',').map(s => s.trim()).filter(Boolean),
-        order_usdt: parseFloat(document.getElementById('cfgOrderUsdt').value),
-        leverage: parseInt(document.getElementById('cfgLeverage').value, 10),
-        stop_loss_pct: parseFloat(document.getElementById('cfgSl').value),
-        take_profit_pct: parseFloat(document.getElementById('cfgTp').value),
-        max_open_positions: parseInt(document.getElementById('cfgMaxPos').value, 10),
-        max_capital_usdt: parseFloat(document.getElementById('cfgMaxCap').value),
-        max_daily_loss_usdt: parseFloat(document.getElementById('cfgMaxDailyLoss').value),
-        demo_api_key: document.getElementById('cfgDemoKey').value || null,
-        demo_api_secret: document.getElementById('cfgDemoSecret').value || null,
-        testnet_api_key: document.getElementById('cfgTestnetKey').value || null,
-        testnet_api_secret: document.getElementById('cfgTestnetSecret').value || null,
-        live_api_key: document.getElementById('cfgLiveKey').value || null,
-        live_api_secret: document.getElementById('cfgLiveSecret').value || null,
-        telegram_bot_token: document.getElementById('cfgTgToken').value || null,
-        telegram_chat_id: document.getElementById('cfgTgChat').value || null,
-        dashboard_password: newPass ? newPass : null,
-      };
-      try {
-        await api('/api/config', { method: 'POST', body: JSON.stringify(payload) });
-        if (newPass) {
-          dashPassword = newPass.trim();
-          localStorage.setItem('bybit_bot_pass', dashPassword);
-        }
-        document.getElementById('cfgDemoKey').value = '';
-        document.getElementById('cfgDemoSecret').value = '';
-        document.getElementById('cfgTestnetKey').value = '';
-        document.getElementById('cfgTestnetSecret').value = '';
-        document.getElementById('cfgLiveKey').value = '';
-        document.getElementById('cfgLiveSecret').value = '';
-        document.getElementById('cfgTgToken').value = '';
-        document.getElementById('cfgDashPass').value = '';
-        showToast('Pengaturan berhasil disimpan!');
-        await loadConfig();
-        await refreshAll();
-      } catch (e) {
-        showToast(e.message, true);
-      }
-    }
-
+    /* ---------- aksi ---------- */
     async function toggleBot(start) {
       try {
         await api(start ? '/api/bot/start' : '/api/bot/stop', { method: 'POST' });
-        showToast(start ? 'Bot dijalankan!' : 'Bot dihentikan.');
+        showToast(start ? 'Bot dijalankan (demo).' : 'Bot dihentikan.');
         await loadStatus();
-      } catch (e) {
-        showToast(e.message, true);
-      }
+      } catch (e) { showToast(e.message, true); }
     }
-
     async function manualOrder(side) {
-      const symbol = document.getElementById('trSymbol').value.trim().toUpperCase();
-      const order_usdt = parseFloat(document.getElementById('trAmount').value);
-      if (!confirm(`Kirim Market Order ${side.toUpperCase()} ${symbol} sebesar $${order_usdt}?`)) return;
+      const symbol = el('trSymbol').value.trim().toUpperCase();
+      const order_usdt = parseFloat(el('trAmount').value);
+      if (!symbol || !Number.isFinite(order_usdt) || order_usdt <= 0) { showToast('Isi pair dan nominal yang benar dulu.', true); return; }
+      if (!confirm('Kirim Market Order ' + side.toUpperCase() + ' ' + symbol + ' sebesar $' + order_usdt + ' (demo)?')) return;
       try {
-        await api('/api/order/manual', {
-          method: 'POST',
-          body: JSON.stringify({ symbol, side, order_usdt })
-        });
-        showToast(`Order ${side} ${symbol} terkirim!`);
+        await api('/api/order/manual', { method: 'POST', body: JSON.stringify({ symbol, side, order_usdt }) });
+        showToast('Order ' + side + ' ' + symbol + ' terkirim!');
         await refreshAll();
-      } catch (e) {
-        showToast(e.message, true);
-      }
+      } catch (e) { showToast(e.message, true); }
     }
-
     async function closePos(symbol, side, size) {
-      if (!confirm(`Tutup posisi ${symbol}?`)) return;
+      if (!confirm('Tutup posisi ' + symbol + '?')) return;
       try {
-        await api('/api/position/close', {
-          method: 'POST',
-          body: JSON.stringify({ symbol, side, size })
-        });
-        showToast(`Posisi ${symbol} ditutup!`);
+        await api('/api/position/close', { method: 'POST', body: JSON.stringify({ symbol, side, size: Number(size) }) });
+        showToast('Posisi ' + symbol + ' ditutup!');
         await refreshAll();
-      } catch (e) {
-        showToast(e.message, true);
-      }
+      } catch (e) { showToast(e.message, true); }
     }
 
+    /* ---------- backtest ---------- */
     async function runBacktestUI() {
-      showToast('Mengambil data historis Bybit & menghitung...');
+      showToast('Mengambil data historis Bybit & menghitung…');
       const payload = {
-        symbol: document.getElementById('btSymbol').value.trim().toUpperCase(),
-        category: document.getElementById('btCategory').value,
-        strategy: document.getElementById('btStrategy').value,
-        interval: document.getElementById('btInterval').value,
+        symbol: el('btSymbol').value.trim().toUpperCase(),
+        category: el('btCategory').value,
+        strategy: el('btStrategy').value,
+        interval: el('btInterval').value,
         candles: 500,
-        initial_capital: parseFloat(document.getElementById('btCapital').value),
-        order_usdt: parseFloat(document.getElementById('btOrder').value),
-        leverage: parseInt(document.getElementById('btLev').value, 10),
-        stop_loss_pct: parseFloat(document.getElementById('btSl').value),
-        take_profit_pct: parseFloat(document.getElementById('btTp').value),
+        initial_capital: parseFloat(el('btCapital').value),
+        order_usdt: parseFloat(el('btOrder').value),
+        leverage: clampLeverage(el('btLev').value),
+        stop_loss_pct: parseFloat(el('btSl').value),
+        take_profit_pct: parseFloat(el('btTp').value)
       };
+      el('btLev').value = payload.leverage;
       try {
         const data = await api('/api/backtest', { method: 'POST', body: JSON.stringify(payload) });
-        const r = data.result;
-        document.getElementById('btResultCard').style.display = 'block';
-        document.getElementById('btResTitle').textContent = `${r.symbol} — ${r.strategy}`;
-        document.getElementById('btResCandles').textContent = `${r.candles_tested} candle`;
-
-        const retEl = document.getElementById('btReturn');
-        retEl.textContent = (r.total_return_pct >= 0 ? '+' : '') + r.total_return_pct + '%';
-        retEl.className = 'stat-val ' + (r.total_return_pct >= 0 ? 'pos' : 'neg');
-
-        const pnlEl = document.getElementById('btPnl');
-        pnlEl.textContent = (r.net_pnl_usdt >= 0 ? '+' : '') + '$' + r.net_pnl_usdt.toFixed(2);
-        pnlEl.className = 'stat-val ' + (r.net_pnl_usdt >= 0 ? 'pos' : 'neg');
-
-        document.getElementById('btWinRate').textContent = `${r.win_rate_pct}% (${r.winning_trades}/${r.total_trades})`;
-        document.getElementById('btDrawdown').textContent = '-' + r.max_drawdown_pct + '%';
-
+        const r = data.result || {};
+        el('btResultCard').style.display = 'block';
+        el('btResTitle').textContent = (r.symbol || payload.symbol) + ' — ' + (r.strategy || payload.strategy);
+        el('btResCandles').textContent = num(r.candles_tested) === null ? '' : r.candles_tested + ' candle';
+        const retEl = el('btReturn');
+        retEl.textContent = fmtPct(r.total_return_pct, true);
+        retEl.className = 'stat-val ' + clsPnl(r.total_return_pct);
+        const pnlEl = el('btPnl');
+        pnlEl.textContent = fmtUsd(r.net_pnl_usdt, true);
+        pnlEl.className = 'stat-val ' + clsPnl(r.net_pnl_usdt);
+        el('btWinRate').textContent = num(r.win_rate_pct) === null ? '—'
+          : fmtPct(r.win_rate_pct) + ' (' + (r.winning_trades ?? '—') + '/' + (r.total_trades ?? '—') + ')';
+        el('btDrawdown').textContent = num(r.max_drawdown_pct) === null ? '—' : '-' + Math.abs(Number(r.max_drawdown_pct)).toFixed(2) + '%';
         drawEquityCurve(r.equity_curve, r.initial_capital);
-
-        document.getElementById('btTrades').innerHTML = (r.recent_trades || []).map(t => `
-          <div class="list-item">
-            <div>
-              <div class="sym"><span class="badge ${t.side === 'LONG' ? 'badge-buy' : 'badge-sell'}">${t.side}</span> ${t.exit_reason}</div>
-              <div class="reason">$${t.entry_price.toFixed(2)} → $${t.exit_price.toFixed(2)}</div>
-            </div>
-            <div class="${t.pnl_usdt >= 0 ? 'pos' : 'neg'}" style="font-weight:700;">
-              ${t.pnl_usdt >= 0 ? '+' : ''}$${t.pnl_usdt.toFixed(2)} (${t.pnl_pct.toFixed(1)}%)
-            </div>
-          </div>
-        `).join('') || '<div class="reason">Tidak ada trade terpicu pada rentang data ini. Coba ganti timeframe atau strategi.</div>';
-
-        showToast('Backtest selesai!');
-      } catch (e) {
-        showToast(e.message, true);
-      }
+        el('btTrades').innerHTML = (r.recent_trades || []).map(t =>
+          '<div class="list-item"><div>'
+          + '<div class="sym" style="font-size:13px;"><span class="badge ' + (String(t.side) === 'LONG' ? 'badge-buy' : 'badge-sell') + '">' + esc(t.side) + '</span> ' + esc(t.exit_reason || '') + '</div>'
+          + '<div class="reason">$' + esc(fmtPrice(t.entry_price)) + ' → $' + esc(fmtPrice(t.exit_price)) + '</div></div>'
+          + '<div class="' + clsPnl(t.pnl_usdt) + '" style="font-weight:700;">' + esc(fmtUsd(t.pnl_usdt, true))
+          + (num(t.pnl_pct) === null ? '' : ' (' + esc(fmtPct(t.pnl_pct, true)) + ')') + '</div></div>'
+        ).join('') || '<div class="reason">Tidak ada trade terpicu pada rentang data ini. Coba ganti timeframe atau strategi.</div>';
+        showToast('Backtest selesai (simulasi).');
+      } catch (e) { showToast(e.message, true); }
     }
-
     function drawEquityCurve(points, baseline) {
-      const canvas = document.getElementById('equityCanvas');
-      const ctx = canvas.getContext('2d');
-      const w = canvas.width, h = canvas.height;
+      const s = setupCanvas(el('equityCanvas')), ctx = s.ctx, w = s.w, h = s.h;
       ctx.clearRect(0, 0, w, h);
-      if (!points || points.length < 2) return;
-
-      const min = Math.min(...points, baseline) * 0.995;
-      const max = Math.max(...points, baseline) * 1.005;
-      const range = (max - min) || 1;
-
-      // Baseline dashed line
-      const baseY = h - ((baseline - min) / range) * (h - 24) - 12;
-      ctx.strokeStyle = 'rgba(148,163,184,0.35)';
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath(); ctx.moveTo(0, baseY); ctx.lineTo(w, baseY); ctx.stroke();
+      const pts = (points || []).map(num).filter(v => v !== null);
+      if (pts.length < 2) {
+        ctx.fillStyle = '#94a3b8'; ctx.font = '13px -apple-system, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('Belum ada kurva ekuitas.', w / 2, h / 2);
+        return;
+      }
+      const base = num(baseline) === null ? pts[0] : Number(baseline);
+      let min = Math.min.apply(null, pts.concat([base])), max = Math.max.apply(null, pts.concat([base]));
+      const pad = (max - min || Math.abs(base) * 0.01 || 1) * 0.12;
+      min -= pad; max += pad;
+      const y = v => h - (v - min) / (max - min) * (h - 24) - 12;
+      ctx.strokeStyle = 'rgba(148,163,184,.35)'; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(0, y(base)); ctx.lineTo(w, y(base)); ctx.stroke();
       ctx.setLineDash([]);
-
-      // Equity line
-      const isUp = points[points.length - 1] >= baseline;
-      ctx.strokeStyle = isUp ? '#10b981' : '#ef4444';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      points.forEach((v, idx) => {
-        const x = (idx / (points.length - 1)) * w;
-        const y = h - ((v - min) / range) * (h - 24) - 12;
-        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      ctx.strokeStyle = pts[pts.length - 1] >= base ? '#10b981' : '#ef4444';
+      ctx.lineWidth = 2.5; ctx.beginPath();
+      pts.forEach((v, idx) => {
+        const px = idx / (pts.length - 1) * w;
+        if (idx === 0) ctx.moveTo(px, y(v)); else ctx.lineTo(px, y(v));
       });
       ctx.stroke();
     }
 
-    async function refreshAll() {
-      await Promise.all([loadStatus(), loadAccount(), loadMarket()]);
-    }
+    /* ---------- event & refresh ---------- */
+    document.addEventListener('click', e => {
+      const close = e.target.closest('.close-pos-btn');
+      if (close) { closePos(close.dataset.symbol, close.dataset.side, close.dataset.size); return; }
+      const chip = e.target.closest('#symbolChips .chip');
+      if (chip) { selectSymbol(chip.dataset.symbol); return; }
+      const row = e.target.closest('tr.bot-row');
+      if (row) selectSymbol(row.dataset.symbol);
+    });
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(drawPriceChart, 150);
+    });
 
+    async function refreshAll() {
+      await Promise.all([loadStatus(), loadAccount(), loadMarket(), loadHistory(), loadNews()]);
+      await loadChart();
+    }
     refreshAll();
-    setInterval(() => {
-      loadStatus();
-      loadMarket();
-    }, 15000);
+    setInterval(async () => {
+      await Promise.all([loadStatus(), loadAccount(), loadMarket()]);
+      await loadChart();
+    }, 20000);
+    setInterval(() => { loadHistory(); loadNews(); }, 90000);
   </script>
 </body>
 </html>
