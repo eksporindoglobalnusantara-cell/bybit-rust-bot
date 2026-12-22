@@ -7,6 +7,46 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 
 use crate::config::{MarketCategory, TradingMode};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// Cache publik bersama untuk SEMUA klien (engine, dashboard, screener,
+/// chart dibuat sebagai klien baru tiap request, jadi cache per-klien
+/// tidak berguna). Satu pintu: request publik diserialkan, duplikat
+/// digabung lewat cache, ada jeda minimum antar-request, dan error
+/// 10006 (rate limit) memicu backoff eksponensial. Data basi
+/// dikembalikan selama backoff daripada menghantam API lagi.
+/// Request bertanda tangan (posisi/SLTP/order) TIDAK lewat sini dan
+/// tidak pernah diblokir backoff publik.
+struct PublicGate {
+    cache: HashMap<String, (Instant, Value)>,
+    blocked_until: Option<Instant>,
+    backoff_secs: u64,
+    last_request: Option<Instant>,
+}
+fn public_gate() -> &'static tokio::sync::Mutex<PublicGate> {
+    static GATE: OnceLock<tokio::sync::Mutex<PublicGate>> = OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Mutex::new(PublicGate {
+        cache: HashMap::new(), blocked_until: None,
+        backoff_secs: 120, last_request: None,
+    }))
+}
+/// Backoff berikutnya: 120 -> 240 -> 480 -> maks 900 detik.
+pub fn next_backoff(current: u64) -> u64 { (current * 2).min(900) }
+pub fn is_rate_limit(msg: &str) -> bool {
+    msg.contains("10006") || msg.to_lowercase().contains("too many visits")
+        || msg.to_lowercase().contains("rate limit")
+}
+/// TTL kline per timeframe: sinyal hanya berubah saat candle tertutup,
+/// jadi mengambil lebih sering dari ini hanya membakar kuota.
+pub fn kline_ttl_secs(interval: &str) -> u64 {
+    match interval {
+        "1" => 20, "3" => 30, "5" => 60, "15" => 120, "30" => 180,
+        "60" => 300, "120" => 600, "240" => 900, "D" => 1800,
+        _ => 120,
+    }
+}
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -205,7 +245,61 @@ impl BybitClient {
         Ok(hex::encode(mac.finalize().into_bytes()))
     }
 
-    async fn get_public(&self, path: &str, query: &str) -> Result<Value> {
+    async fn get_public_ttl(&self, path: &str, query: &str, ttl_secs: u64) -> Result<Value> {
+        let key = format!("{}?{}", path, query);
+        // Serialkan semua request publik: duplikat yang datang bersamaan
+        // menunggu, lalu kena cache — bukan ikut menembak API.
+        let mut gate = public_gate().lock().await;
+        if let Some((at, v)) = gate.cache.get(&key) {
+            if at.elapsed() < Duration::from_secs(ttl_secs) {
+                return Ok(v.clone());
+            }
+        }
+        if let Some(until) = gate.blocked_until {
+            if Instant::now() < until {
+                if let Some((_, v)) = gate.cache.get(&key) {
+                    return Ok(v.clone()); // data basi lebih baik dari spam
+                }
+                let wait = (until - Instant::now()).as_secs();
+                return Err(anyhow!(
+                    "Bybit rate limit (10006): request publik dijeda {} detik lagi (backoff). Posisi/SLTP tetap dipantau.",
+                    wait));
+            }
+            gate.blocked_until = None;
+        }
+        // Jeda minimum antar-request publik.
+        if let Some(last) = gate.last_request {
+            let gap = Duration::from_millis(400);
+            if last.elapsed() < gap {
+                tokio::time::sleep(gap - last.elapsed()).await;
+            }
+        }
+        gate.last_request = Some(Instant::now());
+        match self.get_public_raw(path, query).await {
+            Ok(v) => {
+                gate.backoff_secs = 120;
+                if gate.cache.len() > 300 { gate.cache.clear(); }
+                gate.cache.insert(key, (Instant::now(), v.clone()));
+                Ok(v)
+            }
+            Err(e) => {
+                if is_rate_limit(&e.to_string()) {
+                    let wait = gate.backoff_secs;
+                    gate.blocked_until = Some(Instant::now() + Duration::from_secs(wait));
+                    gate.backoff_secs = next_backoff(wait);
+                    if let Some((_, v)) = gate.cache.get(&key) {
+                        return Ok(v.clone());
+                    }
+                    return Err(anyhow!(
+                        "Bybit error 10006: Too many visits. Request publik dijeda {} detik (backoff), posisi/SLTP tetap dipantau.",
+                        wait));
+                }
+                Err(e)
+            }
+        }
+    }
+
+    async fn get_public_raw(&self, path: &str, query: &str) -> Result<Value> {
         let url = if query.is_empty() {
             format!("{}{}", self.public_base_url(), path)
         } else {
@@ -310,14 +404,17 @@ impl BybitClient {
         interval: &str,
         limit: usize,
     ) -> Result<Vec<Candle>> {
+        // Normalisasi limit supaya engine (120), chart (200) dan
+        // crash-stop (15) berbagi satu cache yang sama.
+        let fetch_limit = if limit <= 200 { 200 } else { limit.min(1000) };
         let query = format!(
             "category={}&symbol={}&interval={}&limit={}",
             category.as_bybit_str(),
             symbol.to_uppercase(),
             interval,
-            limit.min(1000)
+            fetch_limit
         );
-        let result = self.get_public("/v5/market/kline", &query).await?;
+        let result = self.get_public_ttl("/v5/market/kline", &query, kline_ttl_secs(interval)).await?;
         let list = result["list"]
             .as_array()
             .ok_or_else(|| anyhow!("No kline list in response"))?;
@@ -340,8 +437,10 @@ impl BybitClient {
             })
             .collect();
 
-        // Bybit returns newest first; reverse to chronological order.
         candles.reverse();
+        if candles.len() > limit {
+            candles = candles.split_off(candles.len() - limit);
+        }
         Ok(candles)
     }
 
@@ -349,7 +448,7 @@ impl BybitClient {
     /// instruments-info (paginasi cursor). Gagal instruments tidak
     /// menggagalkan screener, tapi ditandai supaya UI bisa jujur.
     pub async fn get_screener(&self) -> Result<(Vec<ScreenerRow>, bool)> {
-        let result = self.get_public("/v5/market/tickers", "category=linear").await?;
+        let result = self.get_public_ttl("/v5/market/tickers", "category=linear", 60).await?;
         let list = result["list"].as_array()
             .ok_or_else(|| anyhow!("Daftar ticker kosong dari Bybit"))?.clone();
 
@@ -362,7 +461,7 @@ impl BybitClient {
             } else {
                 format!("category=linear&limit=1000&cursor={}", cursor)
             };
-            match self.get_public("/v5/market/instruments-info", &q).await {
+            match self.get_public_ttl("/v5/market/instruments-info", &q, 3600).await {
                 Ok(r) => {
                     if let Some(arr) = r["list"].as_array() {
                         for it in arr {
@@ -404,7 +503,8 @@ impl BybitClient {
         max_candles: usize,
     ) -> Result<Vec<Candle>> {
         let mut pages: Vec<Vec<Candle>> = Vec::new();
-        let mut cursor_end = end_ms;
+        // Bulatkan end ke batas menit supaya backtest berulang kena cache.
+        let mut cursor_end = end_ms - (end_ms % 60_000);
         let mut total = 0usize;
         for _ in 0..40 {
             if total >= max_candles || cursor_end <= start_ms { break; }
@@ -412,7 +512,7 @@ impl BybitClient {
                 "category={}&symbol={}&interval={}&start={}&end={}&limit=1000",
                 category.as_bybit_str(), symbol.to_uppercase(), interval, start_ms, cursor_end
             );
-            let result = self.get_public("/v5/market/kline", &query).await?;
+            let result = self.get_public_ttl("/v5/market/kline", &query, 600).await?;
             let list = match result["list"].as_array() { Some(l) if !l.is_empty() => l.clone(), _ => break };
             let page: Vec<Candle> = list.iter().filter_map(|item| {
                 let arr = item.as_array()?;
@@ -453,7 +553,7 @@ impl BybitClient {
             category.as_bybit_str(),
             symbol.to_uppercase()
         );
-        let result = self.get_public("/v5/market/tickers", &query).await?;
+        let result = self.get_public_ttl("/v5/market/tickers", &query, 20).await?;
         let item = result["list"]
             .as_array()
             .and_then(|arr| arr.first())
@@ -484,7 +584,7 @@ impl BybitClient {
             category.as_bybit_str(),
             symbol.to_uppercase()
         );
-        let result = self.get_public("/v5/market/instruments-info", &query).await?;
+        let result = self.get_public_ttl("/v5/market/instruments-info", &query, 3600).await?;
         let item = result["list"]
             .as_array()
             .and_then(|arr| arr.first())
@@ -804,6 +904,16 @@ mod tests {
         assert!(rows[1].spread_pct.unwrap() > 0.19);
         // Tanpa instruments: DEADUSDT ikut, BTCUSD tetap tersaring.
         assert_eq!(parse_screener(&list, None).len(), 3);
+    }
+    #[test]
+    fn rate_limit_backoff_doubles_to_cap() {
+        assert_eq!(next_backoff(120), 240);
+        assert_eq!(next_backoff(480), 900);
+        assert_eq!(next_backoff(900), 900);
+        assert!(is_rate_limit("Bybit error 10006: Too many visits"));
+        assert!(!is_rate_limit("Bybit error 10001: parameter error"));
+        assert_eq!(kline_ttl_secs("5"), 60);
+        assert_eq!(kline_ttl_secs("15"), 120);
     }
     #[test]
     fn merge_candles_dedupes_and_sorts() {

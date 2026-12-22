@@ -38,6 +38,10 @@ pub struct AppState {
     last_crash_alert: RwLock<Option<DateTime<Utc>>>,
     /// Harga terbaik per simbol sejak posisi terlihat (trailing).
     peak_price: RwLock<HashMap<String, f64>>,
+    /// Anti-spam log: error yang sama maks 1x per 10 menit.
+    last_error_log: RwLock<HashMap<String, DateTime<Utc>>>,
+    /// Cache realized PnL: tidak perlu ditanya tiap siklus.
+    realized_cache: RwLock<Option<(DateTime<Utc>, f64)>>,
     pub local_ip: String,
     pub port: u16,
     http: reqwest::Client,
@@ -59,6 +63,8 @@ impl AppState {
             btc_1h_change_pct: RwLock::new(None),
             last_crash_alert: RwLock::new(None),
             peak_price: RwLock::new(HashMap::new()),
+            last_error_log: RwLock::new(HashMap::new()),
+            realized_cache: RwLock::new(None),
             local_ip,
             port,
             http: reqwest::Client::builder()
@@ -97,6 +103,18 @@ impl AppState {
             "text": format!("🦀 Bybit Rust Bot\n{}", message),
         });
         let _ = self.http.post(&url).json(&body).send().await;
+    }
+
+    /// Log error dengan dedupe: kunci sama tidak diulang 10 menit.
+    pub async fn push_log_dedup(&self, level: &str, key: &str, msg: impl Into<String>) {
+        {
+            let mut seen = self.last_error_log.write().await;
+            if let Some(at) = seen.get(key) {
+                if (Utc::now() - *at).num_minutes() < 10 { return; }
+            }
+            seen.insert(key.to_string(), Utc::now());
+        }
+        self.push_log(level, msg).await;
     }
 
     pub async fn news_gate(&self) -> NewsGate {
@@ -183,7 +201,14 @@ pub fn spawn_bot_loop(state: Arc<AppState>) {
                 let cfg = state.config.read().await;
                 // Scalp memindai tiap 10 detik supaya candle 1m yang baru
                 // tertutup tidak telat; sinyalnya tetap hanya candle tertutup.
-                if cfg.is_scalp() { 10 } else { cfg.poll_interval_secs.max(10) }
+                // Sinyal hanya berubah saat candle tertutup; memindai
+                // lebih sering hanya membakar kuota API (error 10006).
+                // Posisi/SLTP di Bybit tetap menjaga di antaranya.
+                if cfg.is_scalp() {
+                    if cfg.active_interval() == "1" { 15 } else { 30 }
+                } else {
+                    cfg.poll_interval_secs.max(60)
+                }
             };
 
             if elapsed_secs == 0 || elapsed_secs >= poll_secs {
@@ -212,7 +237,8 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
 
     let open_positions = match client.get_positions(cfg.category).await {
         Ok(p) => p,
-        Err(e) => { state.push_log("ERROR", format!("Gagal baca posisi Bybit: {}", e)).await; return; }
+        Err(e) => { state.push_log_dedup("ERROR", "positions",
+            format!("Gagal baca posisi Bybit: {}", e)).await; return; }
     };
 
     // Posisi telanjang (SL/TP kosong) langsung dipasangi.
@@ -266,9 +292,19 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
 
     // Batas rugi harian: realized hari ini (bila API memberi) + berjalan.
     let midnight = Utc::now().date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis();
-    let realized_today = client.get_closed_pnl(50).await
-        .map(|v| v.iter().filter(|t| t.updated_time >= midnight).map(|t| t.closed_pnl).sum::<f64>())
-        .unwrap_or(0.0);
+    let realized_today = {
+        let cached = state.realized_cache.read().await.clone();
+        match cached {
+            Some((at, v)) if (Utc::now() - at).num_minutes() < 5 => v,
+            _ => {
+                let v = client.get_closed_pnl(50).await
+                    .map(|v| v.iter().filter(|t| t.updated_time >= midnight).map(|t| t.closed_pnl).sum::<f64>())
+                    .unwrap_or(0.0);
+                *state.realized_cache.write().await = Some((Utc::now(), v));
+                v
+            }
+        }
+    };
     let total_upl: f64 = open_positions.iter().map(|p| p.unrealised_pnl).sum();
     let day_pnl = realized_today + total_upl;
     if cfg.max_daily_loss_usdt > 0.0 && day_pnl <= -cfg.max_daily_loss_usdt {
@@ -316,7 +352,7 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
             }
             Ok(_) => state.push_log("WARN",
                 "Crash-stop: candle BTC belum cukup untuk mengukur 1 jam.").await,
-            Err(e) => state.push_log("WARN", format!(
+            Err(e) => state.push_log_dedup("WARN", "crash-btc", format!(
                 "Crash-stop gagal mengukur BTC 1 jam: {}", e)).await,
         }
     } else {
@@ -331,7 +367,8 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
     for symbol in &cfg.symbols {
         let candles = match client.get_klines(cfg.category, symbol, cfg.active_interval(), 120).await {
             Ok(c) => c,
-            Err(e) => { state.push_log("ERROR", format!("Gagal ambil candle {}: {}", symbol, e)).await; continue; }
+            Err(e) => { state.push_log_dedup("ERROR", &format!("kline-{}", symbol),
+                format!("Gagal ambil candle {}: {}", symbol, e)).await; continue; }
         };
         // Hanya candle TERTUTUP. HOLD = tidak ada entry, titik.
         let sig = evaluate_live(cfg.active_strategy(), cfg.category, &candles);
