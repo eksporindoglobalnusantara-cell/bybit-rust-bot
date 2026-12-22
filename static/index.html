@@ -220,6 +220,7 @@
     <span id="hdrTempo" class="pill pill-hold">—</span>
     <span id="hdrMode" class="pill pill-demo">DEMO</span>
     <span id="hdrRun" class="pill pill-stop">STOPPED</span>
+    <span id="hdrWs" class="pill pill-hold">WS …</span>
   </div>
 </header>
 <div id="toast" class="toast"></div>
@@ -835,6 +836,7 @@ async function loadStatus(){
       cb.textContent = '⛔ Crash-stop aktif: BTC ' + fmtPct(cs.btc_1h_change_pct, true)
         + ' dalam 1 jam (batas −' + cs.threshold_pct + '%). Entry baru berhenti; posisi lama tetap dijaga SL/TP.';
     } else { cb.style.display = 'none'; }
+    if (d.websocket) setWsPill(!!d.websocket.connected);
     renderTempo(); renderCoins();
   } catch (e) { console.error(e); }
 }
@@ -1688,7 +1690,115 @@ async function refreshAll(){
   renderTempo();
   // Chart hanya dimuat saat tabnya dibuka (hemat kuota API Bybit).
 }
+
+/* ---------- harga live websocket (SSE dari server) ---------- */
+let liveEs = null, liveRetryMs = 2000, liveRenderTimer = null, livePosTimer = null;
+function setWsPill(on){
+  const w = el('hdrWs'); if (!w) return;
+  w.textContent = on ? 'WS LIVE' : 'WS PUTUS';
+  w.className = 'pill ' + (on ? 'pill-run' : 'pill-sell');
+}
+function scheduleLiveRender(){
+  if (liveRenderTimer) return;
+  liveRenderTimer = setTimeout(() => {
+    liveRenderTimer = null;
+    if (el('page-beranda').classList.contains('active')) renderCoins();
+  }, 400);
+}
+function scheduleLivePositions(){
+  if (livePosTimer) return;
+  livePosTimer = setTimeout(() => {
+    livePosTimer = null;
+    if (el('page-beranda').classList.contains('active')
+        || el('page-trade').classList.contains('active')) renderPositions();
+  }, 1000);
+}
+function applyLiveTick(t){
+  if (!t || !t.symbol) return;
+  const items = (marketData && marketData.items) || [];
+  const item = items.find(i => i.symbol === t.symbol);
+  if (item){
+    if (num(t.last) !== null && t.last > 0) item.price = t.last;
+    if (num(t.bid) > 0) item.bid = t.bid;
+    if (num(t.ask) > 0) item.ask = t.ask;
+    if (num(t.change_24h_pct) !== null) item.change_24h_pct = t.change_24h_pct;
+    if (num(t.bid) > 0 && num(t.ask) > t.bid){
+      item.spread_pct = (t.ask - t.bid) / ((t.ask + t.bid) / 2) * 100;
+    }
+    item.live = true;
+    scheduleLiveRender();
+  }
+  // Posisi: mark + PnL berjalan estimasi dari harga live (angka resmi
+  // tetap dari REST /api/account tiap refresh).
+  const positions = (accountData && accountData.positions) || [];
+  const p = positions.find(x => x.symbol === t.symbol);
+  if (p && num(t.last) > 0){
+    const mark = num(t.mark) > 0 ? t.mark : t.last;
+    p.mark_price = mark;
+    if (num(p.avg_price) > 0 && num(p.size) > 0){
+      p.unrealised_pnl = (String(p.side) === 'Buy' ? mark - p.avg_price
+                                                   : p.avg_price - mark) * p.size;
+    }
+    scheduleLivePositions();
+  }
+  if (t.symbol === selectedSymbol && num(t.last) > 0
+      && el('page-chart').classList.contains('active')){
+    el('chartPrice').textContent = '$' + fmtPrice(t.last);
+  }
+}
+function applyLiveKline(k){
+  if (!k || k.symbol !== selectedSymbol || !chartData) return;
+  if (String(k.interval) !== String(chartData.interval)) return;
+  const candles = chartData.candles || [];
+  if (!candles.length || num(k.close) === null) return;
+  const last = candles[candles.length - 1];
+  if (Number(k.start) === Number(last.timestamp)){
+    last.close = k.close;
+    if (num(k.high) !== null) last.high = Math.max(last.high, k.high);
+    if (num(k.low) !== null && k.low > 0) last.low = Math.min(last.low, k.low);
+  } else if (Number(k.start) > Number(last.timestamp)){
+    candles.push({timestamp: Number(k.start), open: num(k.open) || k.close,
+                  high: num(k.high) || k.close, low: num(k.low) || k.close,
+                  close: k.close, volume: 0});
+    if (candles.length > 220) candles.shift();
+  }
+  if (el('page-chart').classList.contains('active')){
+    el('chartPrice').textContent = '$' + fmtPrice(k.close);
+    drawPriceChart();
+  }
+}
+async function connectLive(){
+  try {
+    const d = await api('/api/live/token', {method:'POST'});
+    if (liveEs) liveEs.close();
+    liveEs = new EventSource('/api/live/stream?token=' + encodeURIComponent(d.token));
+    liveEs.onopen = () => { liveRetryMs = 2000; };
+    liveEs.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.type === 'tick') applyLiveTick(m.tick);
+      else if (m.type === 'kline') applyLiveKline(m);
+      else if (m.type === 'status') setWsPill(!!m.connected);
+      else if (m.type === 'snapshot'){
+        setWsPill(!!m.connected);
+        (m.ticks || []).forEach(applyLiveTick);
+      }
+    };
+    liveEs.onerror = () => {
+      // Token kedaluwarsa / koneksi putus: ambil token baru, sambung ulang.
+      setWsPill(false);
+      if (liveEs) liveEs.close();
+      liveEs = null;
+      setTimeout(connectLive, liveRetryMs);
+      liveRetryMs = Math.min(liveRetryMs * 2, 30000);
+    };
+  } catch (e) {
+    setTimeout(connectLive, liveRetryMs);
+    liveRetryMs = Math.min(liveRetryMs * 2, 30000);
+  }
+}
+
 refreshAll();
+connectLive();
 setInterval(async () => {
   if (document.hidden) return;
   const jobs = [loadStatus()];
