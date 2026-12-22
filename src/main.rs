@@ -3,6 +3,7 @@ mod config;
 mod engine;
 mod news;
 mod strategies;
+mod ws;
 
 use axum::{
     extract::{Query, Request, State},
@@ -108,6 +109,7 @@ async fn main() {
         .await;
 
     spawn_bot_loop(state.clone());
+    crate::ws::spawn_ws_loop(state.clone());
 
     let protected_api = Router::new()
         .route("/status", get(get_status))
@@ -124,10 +126,12 @@ async fn main() {
         .route("/order/manual", post(post_manual_order))
         .route("/position/close", post(post_close_position))
         .route("/telegram/test", post(post_test_telegram))
+        .route("/live/token", post(post_live_token))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth_middleware));
 
     let app = Router::new()
         .route("/api/auth/info", get(get_auth_info))
+        .route("/api/live/stream", get(get_live_stream))
         .nest("/api", protected_api)
         .nest_service("/", ServeDir::new("static"))
         .layer(CorsLayer::permissive())
@@ -191,6 +195,12 @@ async fn get_status(State(state): State<Arc<AppState>>) -> ApiResult {
             "threshold_pct": cfg.crash_stop_pct,
         },
         "trailing_enabled": cfg.trailing_enabled,
+        "websocket": {
+            "connected": state.live.connected.load(Ordering::Relaxed),
+            "last_msg_age_secs": state.live.last_msg_age_secs().await,
+            "ticks": state.live.snapshot().await,
+            "note": "Harga live websocket Bybit; putus = fallback cache REST. Sinyal entry tetap candle tertutup.",
+        },
     })))
 }
 
@@ -477,6 +487,9 @@ struct MarketRow {
     spread_pct: Option<f64>,
     /// Fee pulang-pergi + spread: gerak minimum hanya untuk balik modal.
     est_breakeven_pct: Option<f64>,
+    /// Harga dari websocket (<15 detik) vs REST cache.
+    live: bool,
+    tick_ts_ms: Option<i64>,
 }
 
 async fn get_market(State(state): State<Arc<AppState>>) -> ApiResult {
@@ -484,11 +497,27 @@ async fn get_market(State(state): State<Arc<AppState>>) -> ApiResult {
     let mut rows = Vec::new();
 
     for sym in &cfg.symbols {
-        let ticker = client.get_ticker(cfg.category, sym).await;
         let candles = client.get_klines(cfg.category, sym, cfg.active_interval(), 120).await;
-
-        if let (Ok(t), Ok(c)) = (ticker, candles) {
-            let sig = evaluate_live(cfg.active_strategy(), cfg.category, &c);
+        let candles = match candles { Ok(c) => c, Err(_) => continue };
+        let sig = evaluate_live(cfg.active_strategy(), cfg.category, &candles);
+        // Harga live websocket didahulukan; REST ticker hanya fallback
+        // (dan tidak ditembak sama sekali selama websocket segar).
+        let tick = state.live.get(sym).await.filter(|t| t.is_fresh(15_000) && t.last > 0.0);
+        if let Some(t) = tick {
+            let spread = t.spread_pct();
+            rows.push(MarketRow {
+                symbol: t.symbol.clone(),
+                price: t.last,
+                change_24h_pct: t.change_24h_pct.unwrap_or(0.0),
+                signal: sig,
+                bid: (t.bid > 0.0).then_some(t.bid),
+                ask: (t.ask > 0.0).then_some(t.ask),
+                spread_pct: spread,
+                est_breakeven_pct: spread.map(|s| cfg.taker_fee_pct * 2.0 + s),
+                live: true,
+                tick_ts_ms: Some(t.ts_ms),
+            });
+        } else if let Ok(t) = client.get_ticker(cfg.category, sym).await {
             let spread = t.spread_pct();
             rows.push(MarketRow {
                 symbol: t.symbol.clone(),
@@ -499,6 +528,8 @@ async fn get_market(State(state): State<Arc<AppState>>) -> ApiResult {
                 ask: (t.ask1_price > 0.0).then_some(t.ask1_price),
                 spread_pct: spread,
                 est_breakeven_pct: spread.map(|s| cfg.taker_fee_pct * 2.0 + s),
+                live: false,
+                tick_ts_ms: None,
             });
         }
     }
@@ -703,6 +734,8 @@ async fn post_close_position(
         .await
         .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
 
+    state.positions_cache.write().await
+        .retain(|p| !p.symbol.eq_ignore_ascii_case(&req.symbol));
     let msg = format!("[{}] Posisi {} ditutup manual.", cfg.mode.label(), req.symbol);
     state.push_log("SUCCESS", &msg).await;
     state.notify_telegram(&msg).await;
@@ -800,4 +833,80 @@ async fn get_history(State(state): State<Arc<AppState>>) -> ApiResult {
             "message": format!("Riwayat PnL tidak tersedia dari API demo: {}", e),
             "items": [], "summary": [], "stats": null}))),
     }
+}
+
+/// Token SSE berumur 10 menit. EventSource tidak bisa mengirim header
+/// password, jadi dashboard menukar password (header, sekali) dengan
+/// token pendek ini; password sendiri tidak pernah masuk URL.
+async fn post_live_token(State(state): State<Arc<AppState>>) -> ApiResult {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_nanos().hash(&mut h);
+    std::process::id().hash(&mut h);
+    state.started_at.timestamp_nanos_opt().unwrap_or(0).hash(&mut h);
+    let token = format!("{:016x}{:016x}", h.finish(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_nanos() as u64);
+    let mut tokens = state.sse_tokens.write().await;
+    tokens.retain(|_, at| at.elapsed() < std::time::Duration::from_secs(600));
+    tokens.insert(token.clone(), std::time::Instant::now());
+    Ok(Json(json!({ "ok": true, "token": token, "expires_in_secs": 600 })))
+}
+
+#[derive(Deserialize)]
+struct LiveStreamQuery { token: Option<String> }
+
+/// SSE harga live ke dashboard: snapshot awal, lalu tick/kline/status
+/// dari websocket Bybit. Keep-alive 15 detik.
+async fn get_live_stream(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<LiveStreamQuery>,
+) -> Response {
+    let pass_set = {
+        let cfg = state.config.read().await;
+        !cfg.dashboard_password.trim().is_empty()
+    };
+    if pass_set {
+        let ok = match &q.token {
+            Some(t) => state.sse_tokens.read().await.get(t)
+                .map(|at| at.elapsed() < std::time::Duration::from_secs(600))
+                .unwrap_or(false),
+            None => false,
+        };
+        if !ok {
+            return (StatusCode::UNAUTHORIZED,
+                Json(json!({ "ok": false, "auth_required": true,
+                             "error": "Token live tidak valid/kedaluwarsa." })))
+                .into_response();
+        }
+    }
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    let snapshot = json!({
+        "type": "snapshot",
+        "connected": state.live.connected.load(Ordering::Relaxed),
+        "ticks": state.live.snapshot().await,
+    }).to_string();
+    let rx = state.live.tx.subscribe();
+    let stream = futures_util::stream::unfold(
+        (rx, Some(snapshot)),
+        |(mut rx, first)| async move {
+            if let Some(s) = first {
+                return Some((Ok::<_, std::convert::Infallible>(
+                    Event::default().data(s)), (rx, None)));
+            }
+            loop {
+                match rx.recv().await {
+                    Ok(msg) => return Some((Ok(Event::default().data(msg)), (rx, None))),
+                    // Tertinggal jauh: lewati, tick berikutnya menyusul.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        },
+    );
+    Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15)))
+        .into_response()
 }

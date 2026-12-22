@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-use crate::bybit::BybitClient;
+use crate::bybit::{BybitClient, PositionInfo};
+use crate::ws::LiveFeed;
 use crate::config::{BotConfig, MarketCategory, StrategyKind};
 use crate::news::{fetch_news, NewsGate};
 use crate::strategies::{desired_stop_loss, estimate_trade_cost, evaluate_live, SignalAction};
@@ -37,7 +38,14 @@ pub struct AppState {
     pub btc_1h_change_pct: RwLock<Option<f64>>,
     last_crash_alert: RwLock<Option<DateTime<Utc>>>,
     /// Harga terbaik per simbol sejak posisi terlihat (trailing).
-    peak_price: RwLock<HashMap<String, f64>>,
+    pub peak_price: RwLock<HashMap<String, f64>>,
+    /// V6 websocket: harga live + status koneksi (fallback REST cache).
+    pub live: Arc<LiveFeed>,
+    /// Snapshot posisi terakhir dari siklus scan; dipakai trailing live
+    /// websocket tanpa menembak REST tiap tick.
+    pub positions_cache: RwLock<Vec<PositionInfo>>,
+    /// Token SSE dashboard berumur pendek (EventSource tidak bisa header).
+    pub sse_tokens: RwLock<HashMap<String, std::time::Instant>>,
     /// Anti-spam log: error yang sama maks 1x per 10 menit.
     last_error_log: RwLock<HashMap<String, DateTime<Utc>>>,
     /// Cache realized PnL: tidak perlu ditanya tiap siklus.
@@ -63,6 +71,9 @@ impl AppState {
             btc_1h_change_pct: RwLock::new(None),
             last_crash_alert: RwLock::new(None),
             peak_price: RwLock::new(HashMap::new()),
+            live: LiveFeed::new(),
+            positions_cache: RwLock::new(Vec::new()),
+            sse_tokens: RwLock::new(HashMap::new()),
             last_error_log: RwLock::new(HashMap::new()),
             realized_cache: RwLock::new(None),
             local_ip,
@@ -177,9 +188,29 @@ impl AppState {
 pub fn spawn_bot_loop(state: Arc<AppState>) {
     tokio::spawn(async move {
         let mut elapsed_secs: u64 = 0;
+        let mut last_scan: Option<std::time::Instant> = None;
 
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            // V6: candle TF bot tertutup (websocket confirm) membangunkan
+            // scan seketika, maks 1x/10 detik. Entry tetap hanya dari
+            // candle tertutup; polling REST tetap jadi fallback bila
+            // websocket putus.
+            let woke_by_close = tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => false,
+                _ = state.live.scan_notify.notified() => true,
+            };
+            if woke_by_close {
+                let gap_ok = last_scan
+                    .map(|t| t.elapsed() >= std::time::Duration::from_secs(10))
+                    .unwrap_or(true);
+                if gap_ok && state.running.load(Ordering::Relaxed)
+                    && !Path::new(KILL_SWITCH_FILE).exists() {
+                    last_scan = Some(std::time::Instant::now());
+                    elapsed_secs = 1;
+                    run_scan_cycle(&state).await;
+                }
+                continue;
+            }
 
             // Kill switch file check (from battle-tested Spot DCA safety)
             if Path::new(KILL_SWITCH_FILE).exists() {
@@ -213,6 +244,7 @@ pub fn spawn_bot_loop(state: Arc<AppState>) {
 
             if elapsed_secs == 0 || elapsed_secs >= poll_secs {
                 elapsed_secs = 1;
+                last_scan = Some(std::time::Instant::now());
                 run_scan_cycle(&state).await;
             } else {
                 elapsed_secs += 1;
@@ -240,6 +272,8 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
         Err(e) => { state.push_log_dedup("ERROR", "positions",
             format!("Gagal baca posisi Bybit: {}", e)).await; return; }
     };
+
+    *state.positions_cache.write().await = open_positions.clone();
 
     // Posisi telanjang (SL/TP kosong) langsung dipasangi.
     for pos in &open_positions {
@@ -393,6 +427,8 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
                 state.push_log("TRADE", &msg).await;
                 match client.close_linear_position(symbol, &pos.side, pos.size).await {
                     Ok(_) => {
+                        state.positions_cache.write().await
+                            .retain(|p| !p.symbol.eq_ignore_ascii_case(symbol));
                         state.mark_action(symbol, sig.candle_time, action_name).await;
                         state.push_log("SUCCESS", format!(
                             "Posisi {} ditutup. Cooldown {} menit sebelum entry lagi.",
@@ -434,9 +470,18 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
         }
 
         // Biaya dulu, order kemudian. Scalping mati di fee+spread, jadi
-        // keduanya dihitung dari ticker hidup dan ditulis apa adanya.
-        let spread_pct = client.get_ticker(cfg.category, symbol).await
-            .ok().and_then(|t| t.spread_pct());
+        // keduanya dihitung dari harga hidup dan ditulis apa adanya.
+        // Harga/spread dari websocket bila segar (<10 detik); bila putus,
+        // fallback ticker REST cache V5. Sinyalnya sendiri tetap dari
+        // candle tertutup di atas.
+        let live_tick = state.live.get(symbol).await
+            .filter(|t| t.is_fresh(10_000) && t.last > 0.0);
+        let spread_pct = match &live_tick {
+            Some(t) => t.spread_pct(),
+            None => client.get_ticker(cfg.category, symbol).await
+                .ok().and_then(|t| t.spread_pct()),
+        };
+        let entry_price = live_tick.as_ref().map(|t| t.last).unwrap_or(sig.price);
         if cfg.is_scalp() && spread_pct.is_none() {
             state.push_log("WARN", format!(
                 "{} scalp dilewati: spread bid-ask tidak tersedia, biaya tidak bisa diverifikasi.", symbol)).await;
@@ -466,7 +511,7 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
         let msg = format!(
             "[{} {}] {} {} @ ${:.2} | margin ${:.2} ({:.1}% modal x{:.1} berita {}), notional ${:.2} {}x | SL {:.2}% TP {:.2}% | biaya est. ${:.3} (fee ${:.3} + spread {}), balik modal {:.3}%, TP bersih est. ${:.2}, SL est. ${:.2} | alasan: {}",
             cfg.mode.label(), cfg.tempo.label(),
-            if side == "Buy" { "LONG" } else { "SHORT" }, symbol, sig.price,
+            if side == "Buy" { "LONG" } else { "SHORT" }, symbol, entry_price,
             size, cfg.active_position_size_pct(), size_factor, gate.risk_level,
             cost.notional_usdt, cfg.leverage,
             cfg.active_stop_loss_pct(), cfg.active_take_profit_pct(),
@@ -474,7 +519,7 @@ async fn run_scan_cycle(state: &Arc<AppState>) {
             spread_pct.map(|s| format!("{:.3}%", s)).unwrap_or_else(|| "tidak diketahui".into()),
             cost.breakeven_pct, cost.tp_net_est_usdt, cost.sl_loss_est_usdt, sig.reason);
         state.push_log("TRADE", &msg).await;
-        match client.place_market_order(cfg.category, symbol, side, size, sig.price,
+        match client.place_market_order(cfg.category, symbol, side, size, entry_price,
                                         cfg.active_stop_loss_pct(), cfg.active_take_profit_pct(), cfg.leverage).await {
             Ok(res) => {
                 state.mark_trade(symbol, sig.candle_time, action_name).await;
