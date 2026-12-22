@@ -1686,15 +1686,19 @@ window.addEventListener('resize', () => {
 async function refreshAll(){
   await Promise.all([loadStatus(), loadAccount(), loadMarket(), loadHistory(), loadNews(), fetchConfigData()]);
   renderTempo();
-  await loadChart();
+  // Chart hanya dimuat saat tabnya dibuka (hemat kuota API Bybit).
 }
 refreshAll();
 setInterval(async () => {
   if (document.hidden) return;
-  await Promise.all([loadStatus(), loadAccount(), loadMarket()]);
+  const jobs = [loadStatus()];
+  if (el('page-beranda').classList.contains('active')
+      || el('page-trade').classList.contains('active')) jobs.push(loadAccount());
+  if (el('page-beranda').classList.contains('active')) jobs.push(loadMarket());
+  await Promise.all(jobs);
   if (el('page-chart').classList.contains('active')) await loadChart();
-}, 20000);
-setInterval(() => { if (!document.hidden){ loadHistory(); loadNews(); } }, 90000);
+}, 45000);
+setInterval(() => { if (!document.hidden){ loadHistory(); loadNews(); } }, 300000);
 </script>
 </body>
 </html>
